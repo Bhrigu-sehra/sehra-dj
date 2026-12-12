@@ -109,25 +109,70 @@ struct ArtistDetailView: View {
     @Environment(\.theme) private var theme
     let artist: BaseItem
 
+    enum Tab: String, CaseIterable { case songs = "Songs", albums = "Albums" }
+
+    @State private var tab: Tab = .songs
+    @State private var songs: [BaseItem] = []
     @State private var albums: [BaseItem] = []
+    @AppStorage("artistSongSort") private var sortRaw = SongSort.mostPlayed.rawValue
     @State private var loading = false
     @State private var error: String?
 
+    private var sort: SongSort { SongSort(rawValue: sortRaw) ?? .mostPlayed }
     private let grid = [GridItem(.adaptive(minimum: 160, maximum: 210), spacing: 14)]
 
     var body: some View {
         ScrollView {
             VStack(spacing: 18) {
                 ArtworkView(itemId: artist.id, size: 600, circle: true)
-                    .frame(width: 200, height: 200)
+                    .frame(width: 180, height: 180)
                     .shadow(color: .black.opacity(0.3), radius: 20, y: 10)
                     .padding(.top, 8)
                 Text(artist.title).font(.system(size: 28, weight: .heavy)).multilineTextAlignment(.center)
-                PlayShuffleButtons(play: { Task { await playAll(shuffled: false) } },
-                                   shuffle: { Task { await playAll(shuffled: true) } })
-                LoadingOrError(loading: loading && albums.isEmpty, error: error) { Task { await load() } }
-                if !albums.isEmpty {
-                    SectionHeader(title: "Albums")
+                PlayShuffleButtons(play: { player.playItems(songs, from: artist.title) },
+                                   shuffle: { player.playItems(songs, shuffled: true, from: artist.title) })
+                    .disabled(songs.isEmpty)
+
+                HStack(spacing: 8) {
+                    ForEach(Tab.allCases, id: \.self) { t in
+                        Button { tab = t } label: {
+                            Text(t.rawValue)
+                                .font(.system(size: 14, weight: .bold))
+                                .padding(.horizontal, 18)
+                                .frame(minHeight: 36)
+                                .background(tab == t ? theme.text : theme.card, in: Capsule())
+                                .foregroundStyle(tab == t ? (theme.isDark ? Color.black : Color.white) : theme.text)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    Spacer()
+                    if tab == .songs {
+                        Menu {
+                            Picker("Sort", selection: $sortRaw) {
+                                ForEach(SongSort.allCases, id: \.self) { Text($0.rawValue).tag($0.rawValue) }
+                            }
+                        } label: {
+                            Label(sort.rawValue, systemImage: "arrow.up.arrow.down")
+                                .font(.system(size: 14, weight: .bold))
+                                .lineLimit(1)
+                                .padding(.horizontal, 14)
+                                .frame(minHeight: 36)
+                                .background(theme.card, in: Capsule())
+                                .foregroundStyle(theme.text)
+                        }
+                    }
+                }
+
+                LoadingOrError(loading: loading && songs.isEmpty && albums.isEmpty, error: error) { Task { await load() } }
+
+                switch tab {
+                case .songs:
+                    LazyVStack(spacing: 2) {
+                        ForEach(Array(songs.enumerated()), id: \.element.id) { i, s in
+                            TrackRow(item: s) { player.playItems(songs, startAt: i, from: artist.title) }
+                        }
+                    }
+                case .albums:
                     LazyVGrid(columns: grid, spacing: 18) {
                         ForEach(albums) { a in
                             NavigationLink(value: a) { ItemTile(item: a, width: 160) }.buttonStyle(.plain)
@@ -137,10 +182,13 @@ struct ArtistDetailView: View {
             }
             .padding(.horizontal, 20)
             .padding(.bottom, 20)
+            .frame(maxWidth: 760)
+            .frame(maxWidth: .infinity)
         }
         .screenChrome()
         .navigationBarTitleDisplayMode(.inline)
-        .task { if albums.isEmpty { await load() } }
+        .task { if songs.isEmpty && albums.isEmpty { await load() } }
+        .onChange(of: sortRaw) { _, _ in Task { await loadSongs() } }
     }
 
     private func load() async {
@@ -148,16 +196,20 @@ struct ArtistDetailView: View {
         loading = true
         error = nil
         defer { loading = false }
-        do { albums = try await c.artistAlbums(artistId: artist.id) } catch { self.error = friendlyError(error) }
+        do {
+            async let a = c.artistAlbums(artistId: artist.id)
+            async let s = c.songs(limit: 2000, sortBy: sort.sortBy, order: sort.order, artistId: artist.id)
+            songs = try await s
+            albums = (try? await a) ?? []
+        } catch {
+            self.error = friendlyError(error)
+        }
     }
 
-    private func playAll(shuffled: Bool) async {
+    private func loadSongs() async {
         guard let c = session.client else { return }
-        do {
-            let songs = try await c.artistSongs(artistId: artist.id)
-            player.playItems(songs, shuffled: shuffled, from: artist.title)
-        } catch {
-            player.lastError = friendlyError(error)
+        if let s = try? await c.songs(limit: 2000, sortBy: sort.sortBy, order: sort.order, artistId: artist.id) {
+            songs = s
         }
     }
 }
