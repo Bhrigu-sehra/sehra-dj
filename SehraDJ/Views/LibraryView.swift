@@ -206,7 +206,7 @@ struct LibraryView: View {
                 ForEach(artists) { a in
                     NavigationLink(value: a) {
                         HStack(spacing: 14) {
-                            ArtworkView(itemId: a.id, size: 160, circle: true).frame(width: 54, height: 54)
+                            ArtworkView(itemId: a.id, size: 160, circle: true, fallbackArtistName: a.name).frame(width: 54, height: 54)
                             Text(a.title).font(.system(size: 16, weight: .semibold))
                             Spacer()
                             Image(systemName: "chevron.right").foregroundStyle(theme.subtext)
@@ -312,7 +312,7 @@ struct ArtistPickerSheet: View {
                     dismiss()
                 } label: {
                     HStack(spacing: 12) {
-                        ArtworkView(itemId: a.id, size: 120, circle: true).frame(width: 40, height: 40)
+                        ArtworkView(itemId: a.id, size: 120, circle: true, fallbackArtistName: a.name).frame(width: 40, height: 40)
                         Text(a.title).foregroundStyle(theme.text)
                     }
                 }

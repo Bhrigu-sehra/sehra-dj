@@ -207,7 +207,7 @@ struct ArtistDetailView: View {
     /// Big full-width artist photo with the name over it, fading into the page.
     private var hero: some View {
         ZStack(alignment: .bottomLeading) {
-            ArtworkView(itemId: artist.id, size: 1000, cornerRadius: 0)
+            ArtworkView(itemId: artist.id, size: 1000, cornerRadius: 0, fallbackArtistName: artist.name)
                 .frame(maxWidth: .infinity)
                 .frame(height: 340)
             LinearGradient(colors: [.clear, .black.opacity(0.15), (theme.backgroundColors.first ?? .black).opacity(0.95)],

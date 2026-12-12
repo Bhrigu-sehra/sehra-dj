@@ -53,7 +53,8 @@ struct ItemTile: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             ArtworkView(itemId: item.imageItemId, size: 400, cornerRadius: item.type == "MusicArtist" ? 0 : 16,
-                        circle: item.type == "MusicArtist")
+                        circle: item.type == "MusicArtist",
+                        fallbackArtistName: item.type == "MusicArtist" ? item.name : nil)
                 .frame(width: width, height: width)
             Text(item.title)
                 .font(.system(size: 13, weight: .bold))

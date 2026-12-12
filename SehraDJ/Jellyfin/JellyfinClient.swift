@@ -255,6 +255,19 @@ final class JellyfinClient {
         return resp.items
     }
 
+    /// Jellyfin takes a new image as base64 text in the request body.
+    func uploadPrimaryImage(itemId: String, jpeg: Data) async throws {
+        var req = URLRequest(url: url("Items/\(itemId)/Images/Primary"))
+        req.httpMethod = "POST"
+        req.setValue(authHeader, forHTTPHeaderField: "Authorization")
+        req.setValue("image/jpeg", forHTTPHeaderField: "Content-Type")
+        req.httpBody = jpeg.base64EncodedData()
+        let (_, resp) = try await session.data(for: req)
+        if let http = resp as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+            throw JellyfinError.http(http.statusCode)
+        }
+    }
+
     // MARK: - Media URLs
 
     func imageURL(itemId: String?, size: Int = 600) -> URL? {

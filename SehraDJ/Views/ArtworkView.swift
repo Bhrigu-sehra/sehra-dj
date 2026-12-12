@@ -19,9 +19,21 @@ final class ImageCache {
 
     func load(_ url: URL) async -> UIImage? {
         if let img = cached(url) { return img }
-        guard let (data, _) = try? await session.data(from: url), let img = UIImage(data: data) else { return nil }
+        let req = URLRequest(url: url)
+        guard let (data, resp) = try? await session.data(for: req),
+              (resp as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? true,
+              let img = UIImage(data: data) else {
+            // Never keep a failure (like "no image yet"), so a photo added later shows up.
+            session.configuration.urlCache?.removeCachedResponse(for: req)
+            return nil
+        }
         memory.setObject(img, forKey: url as NSURL)
         return img
+    }
+
+    func clearMemory() {
+        memory.removeAllObjects()
+        session.configuration.urlCache?.removeAllCachedResponses()
     }
 }
 
@@ -32,6 +44,8 @@ struct ArtworkView: View {
     var size: Int = 400
     var cornerRadius: CGFloat = 12
     var circle = false
+    /// For artists: if Jellyfin has no photo, show the one Deezer has for this name.
+    var fallbackArtistName: String? = nil
 
     @State private var image: UIImage?
 
@@ -61,7 +75,12 @@ struct ArtworkView: View {
             guard let url else { image = nil; return }
             if let hit = ImageCache.shared.cached(url) { image = hit; return }
             image = nil
-            image = await ImageCache.shared.load(url)
+            if let img = await ImageCache.shared.load(url) {
+                image = img
+            } else if let name = fallbackArtistName,
+                      let alt = await ArtistPhotos.shared.photoURL(for: name) {
+                image = await ImageCache.shared.load(alt)
+            }
         }
     }
 }

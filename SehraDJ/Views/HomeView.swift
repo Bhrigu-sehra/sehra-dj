@@ -38,7 +38,7 @@ struct HomeView: View {
                             ForEach(topArtists.prefix(8)) { a in
                                 NavigationLink(value: a) {
                                     HStack(spacing: 10) {
-                                        ArtworkView(itemId: a.id, size: 160, circle: true)
+                                        ArtworkView(itemId: a.id, size: 160, circle: true, fallbackArtistName: a.name)
                                             .frame(width: 48, height: 48)
                                         Text(a.title)
                                             .font(.system(size: 14, weight: .bold))

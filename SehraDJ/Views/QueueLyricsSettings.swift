@@ -158,6 +158,7 @@ struct SettingsView: View {
     @Environment(\.theme) private var theme
     @Environment(\.dismiss) private var dismiss
     @AppStorage("theme") private var themeRaw = ThemeKind.aurora.rawValue
+    @ObservedObject private var photos = ArtistPhotos.shared
 
     var body: some View {
         NavigationStack {
@@ -179,6 +180,27 @@ struct SettingsView: View {
                             }
                         }
                     }
+                }
+                .listRowBackground(theme.card)
+
+                Section {
+                    Button {
+                        if let c = session.client { Task { await photos.fixMissing(client: c) } }
+                    } label: {
+                        HStack {
+                            Label("Find missing artist photos", systemImage: "person.crop.circle.badge.plus")
+                            Spacer()
+                            if photos.running { ProgressView() }
+                        }
+                    }
+                    .disabled(photos.running)
+                    if let r = photos.lastResult {
+                        Text(r).font(.footnote).foregroundStyle(theme.subtext)
+                    }
+                } header: {
+                    Text("Artist photos")
+                } footer: {
+                    Text("Looks up artists that have no photo on Deezer and saves the photo to your Jellyfin server, so it shows in every app. Runs by itself once a day too.")
                 }
                 .listRowBackground(theme.card)
 

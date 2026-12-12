@@ -20,7 +20,10 @@ struct SehraDJApp: App {
                 .environment(\.theme, theme)
                 .preferredColorScheme(theme.colorScheme)
                 .tint(theme.accent)
-                .onAppear { player.client = session.client }
+                .onAppear {
+                    player.client = session.client
+                    if let c = session.client { ArtistPhotos.shared.fixMissingIfDue(client: c) }
+                }
                 .onChange(of: session.client?.token) { _, _ in
                     player.client = session.client
                     if session.client == nil { player.stopAndClear() }
