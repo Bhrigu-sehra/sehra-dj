@@ -13,10 +13,10 @@ struct NowPlayingView: View {
     @EnvironmentObject private var session: AppSession
     @Environment(\.theme) private var theme
     @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var router: Router
 
     @State private var showQueue = false
     @State private var showLyrics = false
-    @State private var albumItem: BaseItem?
     @State private var favorite = false
     @State private var scrubbing: Double?
     @StateObject private var volume = VolumeController()
@@ -43,9 +43,6 @@ struct NowPlayingView: View {
         .foregroundStyle(theme.text)
         .sheet(isPresented: $showQueue) { QueueView() }
         .sheet(isPresented: $showLyrics) { LyricsView() }
-        .sheet(item: $albumItem) { album in
-            NavigationStack { CollectionDetailView(collection: album).withItemDestinations() }
-        }
         .task(id: player.current?.id) { await loadFavorite() }
         .gesture(DragGesture().onEnded { v in if v.translation.height > 120 { dismiss() } })
     }
@@ -249,7 +246,7 @@ struct NowPlayingView: View {
 
     private func openAlbum() async {
         guard let albumId = player.current?.albumId, let c = session.client else { return }
-        albumItem = try? await c.item(albumId)
+        if let album = try? await c.item(albumId) { router.open(album) }
     }
 }
 

@@ -4,6 +4,8 @@ import SwiftUI
 struct SehraDJApp: App {
     @StateObject private var session = AppSession()
     @StateObject private var player = Player()
+    @StateObject private var router = Router()
+    @StateObject private var favorites = FavoritesStore()
     @AppStorage("theme") private var themeRaw = ThemeKind.aurora.rawValue
 
     private var theme: Theme { Theme.make(ThemeKind(rawValue: themeRaw) ?? .aurora) }
@@ -13,6 +15,8 @@ struct SehraDJApp: App {
             RootView()
                 .environmentObject(session)
                 .environmentObject(player)
+                .environmentObject(router)
+                .environmentObject(favorites)
                 .environment(\.theme, theme)
                 .preferredColorScheme(theme.colorScheme)
                 .tint(theme.accent)

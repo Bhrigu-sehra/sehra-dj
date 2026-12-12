@@ -23,27 +23,31 @@ enum MainTab: String, CaseIterable {
 struct MainView: View {
     @EnvironmentObject private var player: Player
     @Environment(\.theme) private var theme
-    @State private var tab: MainTab = .home
-    @State private var showNowPlaying = false
+    @EnvironmentObject private var router: Router
 
     var body: some View {
         ZStack(alignment: .bottom) {
             ZStack {
-                NavigationStack { HomeView().withItemDestinations() }
-                    .opacity(tab == .home ? 1 : 0)
-                    .allowsHitTesting(tab == .home)
-                NavigationStack { SearchView().withItemDestinations() }
-                    .opacity(tab == .search ? 1 : 0)
-                    .allowsHitTesting(tab == .search)
-                NavigationStack { LibraryView().withItemDestinations() }
-                    .opacity(tab == .library ? 1 : 0)
-                    .allowsHitTesting(tab == .library)
+                NavigationStack(path: $router.homePath) { HomeView().withItemDestinations() }
+                    .opacity(router.tab == .home ? 1 : 0)
+                    .allowsHitTesting(router.tab == .home)
+                NavigationStack(path: $router.searchPath) { SearchView().withItemDestinations() }
+                    .opacity(router.tab == .search ? 1 : 0)
+                    .allowsHitTesting(router.tab == .search)
+                NavigationStack(path: $router.libraryPath) { LibraryView().withItemDestinations() }
+                    .opacity(router.tab == .library ? 1 : 0)
+                    .allowsHitTesting(router.tab == .library)
             }
             .safeAreaInset(edge: .bottom) { Color.clear.frame(height: player.current == nil ? 64 : 136) }
 
             VStack(spacing: 6) {
+                if let toast = router.toast {
+                    ToastView(toast: toast)
+                        .padding(.horizontal, 12)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
                 if player.current != nil {
-                    MiniPlayerView { showNowPlaying = true }
+                    MiniPlayerView { router.showNowPlaying = true }
                         .padding(.horizontal, 8)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
@@ -58,29 +62,31 @@ struct MainView: View {
             )
         }
         .foregroundStyle(theme.text)
-        .fullScreenCover(isPresented: $showNowPlaying) {
+        .fullScreenCover(isPresented: $router.showNowPlaying) {
             NowPlayingView()
         }
+        .sheet(isPresented: $router.showQueue) { QueueView() }
         .alert("Playback problem", isPresented: Binding(get: { player.lastError != nil }, set: { if !$0 { player.lastError = nil } })) {
             Button("OK", role: .cancel) { player.lastError = nil }
         } message: {
             Text(player.lastError ?? "")
         }
         .animation(.spring(duration: 0.35), value: player.current?.id)
+        .animation(.spring(duration: 0.3), value: router.toast)
     }
 
     private var tabBar: some View {
         HStack {
             ForEach(MainTab.allCases, id: \.self) { t in
                 Button {
-                    tab = t
+                    router.tab = t
                 } label: {
                     VStack(spacing: 4) {
                         Image(systemName: t.icon).font(.system(size: 20, weight: .semibold))
                         Text(t.title).font(.system(size: 11, weight: .bold))
                     }
                     .frame(maxWidth: .infinity, minHeight: 48)
-                    .foregroundStyle(tab == t ? theme.text : theme.subtext)
+                    .foregroundStyle(router.tab == t ? theme.text : theme.subtext)
                 }
                 .buttonStyle(.plain)
             }
@@ -133,5 +139,31 @@ struct MiniPlayerView: View {
             .contentShape(Rectangle())
             .onTapGesture(perform: open)
         }
+    }
+}
+
+struct ToastView: View {
+    @EnvironmentObject private var router: Router
+    @Environment(\.theme) private var theme
+    let toast: Router.Toast
+
+    var body: some View {
+        HStack {
+            Text(toast.message).font(.system(size: 14, weight: .semibold))
+            Spacer()
+            if toast.opensQueue {
+                Button("Open") {
+                    router.toast = nil
+                    router.showQueue = true
+                }
+                .font(.system(size: 14, weight: .bold))
+                .foregroundStyle(theme.accent)
+            }
+        }
+        .padding(.horizontal, 16)
+        .frame(minHeight: 46)
+        .background(theme.isDark ? Color.white : Color(hex: 0x1C1530), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .foregroundStyle(theme.isDark ? Color.black : Color.white)
+        .shadow(color: .black.opacity(0.25), radius: 10, y: 6)
     }
 }

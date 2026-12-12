@@ -62,6 +62,13 @@ struct BaseItem: Codable, Identifiable, Hashable {
     }
 
     var isFavorite: Bool { userData?.isFavorite ?? false }
+
+    /// A minimal artist item, enough to open the artist page.
+    static func artist(id: String, name: String?) -> BaseItem {
+        BaseItem(id: id, name: name, type: "MusicArtist", album: nil, albumId: nil, albumArtist: nil, artists: nil,
+                 artistItems: nil, albumArtists: nil, runTimeTicks: nil, indexNumber: nil, parentIndexNumber: nil,
+                 productionYear: nil, childCount: nil, imageTags: ["Primary": ""], albumPrimaryImageTag: nil, userData: nil)
+    }
 }
 
 struct NameId: Codable, Hashable {

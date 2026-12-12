@@ -222,6 +222,27 @@ final class JellyfinClient {
         try await items(["Ids": id]).first
     }
 
+    func addToPlaylist(playlistId: String, itemIds: [String]) async throws {
+        let uid = try requireUser()
+        _ = try await request("Playlists/\(playlistId)/Items", method: "POST",
+                              query: ["ids": itemIds.joined(separator: ","), "userId": uid])
+    }
+
+    func createPlaylist(name: String, itemIds: [String]) async throws {
+        let uid = try requireUser()
+        let body = try JSONSerialization.data(withJSONObject: ["Name": name, "Ids": itemIds, "UserId": uid, "MediaType": "Audio"])
+        _ = try await request("Playlists", method: "POST", body: body)
+    }
+
+    /// Jellyfin's "Instant Mix": songs similar to this one. Used for "Start radio".
+    func instantMix(itemId: String, limit: Int = 100) async throws -> [BaseItem] {
+        let resp: ItemsResponse = try await get("Items/\(itemId)/InstantMix", [
+            "userId": try requireUser(), "Limit": String(limit),
+            "EnableImageTypes": "Primary", "ImageTypeLimit": "1", "EnableUserData": "true"
+        ])
+        return resp.items
+    }
+
     // MARK: - Media URLs
 
     func imageURL(itemId: String?, size: Int = 600) -> URL? {
