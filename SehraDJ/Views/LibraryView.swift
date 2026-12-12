@@ -219,7 +219,7 @@ struct LibraryView: View {
                     .padding(.bottom, 8)
                 }
                 ForEach(Array(songs.enumerated()), id: \.element.id) { i, s in
-                    TrackRow(item: s) { player.playItems(songs, startAt: i, from: "Your songs") }
+                    TrackRow(item: s) { player.playItems([s]) }
                         .onAppear {
                             if i == songs.count - 20 { Task { await loadMoreSongs() } }
                         }

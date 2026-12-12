@@ -62,7 +62,7 @@ struct CollectionDetailView: View {
                 LazyVStack(spacing: 2) {
                     ForEach(Array(tracks.enumerated()), id: \.element.id) { i, t in
                         TrackRow(item: t, showArtwork: isPlaylist, number: t.indexNumber ?? (i + 1)) {
-                            player.playItems(tracks, startAt: i, from: collection.title)
+                            player.playItems([t])
                         }
                     }
                 }
@@ -165,7 +165,7 @@ struct ArtistDetailView: View {
                 case .songs:
                     LazyVStack(spacing: 2) {
                         ForEach(Array(songs.enumerated()), id: \.element.id) { i, s in
-                            TrackRow(item: s, rank: i + 1) { player.playItems(songs, startAt: i, from: artist.title) }
+                            TrackRow(item: s, rank: i + 1) { player.playItems([s]) }
                         }
                     }
                 case .albums:

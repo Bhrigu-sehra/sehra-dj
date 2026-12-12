@@ -40,7 +40,7 @@ struct SearchView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         SectionHeader(title: "Songs")
                         ForEach(Array(songs.prefix(12).enumerated()), id: \.element.id) { i, item in
-                            TrackRow(item: item) { player.playItems(songs, startAt: i, from: "Search") }
+                            TrackRow(item: item) { player.playItems([item]) }
                         }
                     }
                     .padding(.horizontal, 20)
