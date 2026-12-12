@@ -80,7 +80,11 @@ struct MainView: View {
         HStack {
             ForEach(MainTab.allCases, id: \.self) { t in
                 Button {
-                    router.tab = t
+                    if router.tab == t {
+                        router.popToRoot(t)
+                    } else {
+                        router.tab = t
+                    }
                 } label: {
                     VStack(spacing: 4) {
                         Image(systemName: t.icon).font(.system(size: 20, weight: .semibold))

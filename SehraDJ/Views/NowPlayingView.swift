@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import MediaPlayer
 import AVFoundation
 
@@ -24,16 +25,22 @@ struct NowPlayingView: View {
     private var soft: Color { theme.isDark ? theme.card : Color(hex: 0xEEF0F7) }
     private var pill: Color { theme.isDark ? Color.black.opacity(0.75) : Color(hex: 0x111018) }
 
+    @State private var toast: String?
+
     var body: some View {
         ZStack {
             background.ignoresSafeArea()
             if let t = player.current {
                 GeometryReader { geo in
-                    // The dial scales with the screen: smaller on an iPhone SE, bigger on a Pro Max or iPad.
-                    let dial = max(200, min(geo.size.width * 0.72, geo.size.height * 0.36, 380))
-                    content(t, dial: dial)
-                        .frame(maxWidth: 560)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    // Everything scales from one number, so it looks right on an iPhone SE, a Pro Max and an iPad.
+                    let s = min(max(min(geo.size.width / 390, geo.size.height / 800), 0.85), 1.7)
+                    let dial = min(geo.size.width * 0.78, geo.size.height * 0.40, 300 * s)
+                    ZStack {
+                        content(t, dial: dial, s: s)
+                            .frame(maxWidth: min(geo.size.width, 420 * s))
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        sideTabs(s: s)
+                    }
                 }
             } else {
                 Text("Nothing playing").foregroundStyle(theme.subtext)
@@ -45,6 +52,7 @@ struct NowPlayingView: View {
         .sheet(isPresented: $showLyrics) { LyricsView() }
         .task(id: player.current?.id) { await loadFavorite() }
         .gesture(DragGesture().onEnded { v in if v.translation.height > 120 { dismiss() } })
+        .animation(.spring(duration: 0.3), value: toast)
     }
 
     @ViewBuilder
@@ -56,26 +64,25 @@ struct NowPlayingView: View {
         }
     }
 
-    private func content(_ t: Track, dial: CGFloat) -> some View {
+    private func content(_ t: Track, dial: CGFloat, s: CGFloat) -> some View {
         VStack(spacing: 0) {
-            topBar
+            topBar(s: s)
+            Spacer(minLength: 8)
             VolumeDial(volume: volume, track: t, soft: soft, trackColor: theme.isDark ? theme.line : Color(hex: 0xD6DAE6))
                 .frame(width: dial, height: dial)
-                .padding(.top, dial < 250 ? 8 : 18)
-            VStack(spacing: 4) {
+            VStack(spacing: 4 * s) {
                 Text(t.title)
-                    .font(.system(size: 24, weight: .heavy))
+                    .font(.system(size: 24 * s, weight: .heavy))
                     .lineLimit(2)
                     .multilineTextAlignment(.center)
                 Text(t.artist)
-                    .font(.system(size: 15))
+                    .font(.system(size: 15 * s))
                     .foregroundStyle(theme.subtext)
                     .lineLimit(1)
             }
-            .padding(.horizontal, 50)
+            .padding(.horizontal, 44)
             .frame(maxWidth: .infinity)
-            .padding(.top, 24)
-            .overlay { sideTabs.offset(y: -10) }
+            .padding(.top, 22 * s)
 
             WaveformScrubber(seed: t.id, progress: progress, idle: theme.isDark ? theme.line : Color(hex: 0xC9CEDD)) { p in
                 scrubbing = p
@@ -83,24 +90,44 @@ struct NowPlayingView: View {
                 player.seek(to: p * player.duration)
                 scrubbing = nil
             }
-            .frame(height: 54)
+            .frame(height: 54 * s)
             .padding(.horizontal, 24)
-            .padding(.top, 22)
+            .padding(.top, 20 * s)
 
             HStack {
                 Text(formatTime((scrubbing ?? progress) * player.duration)).foregroundStyle(npBlue)
                 Spacer()
                 Text(formatTime(player.duration)).foregroundStyle(theme.subtext)
             }
-            .font(.system(size: 12, weight: .bold).monospacedDigit())
+            .font(.system(size: 12 * s, weight: .bold).monospacedDigit())
             .padding(.horizontal, 26)
             .padding(.top, 4)
 
-            transport.padding(.top, 18)
-            Spacer(minLength: 12)
-            bottomBar
+            transport(s: s).padding(.top, 18 * s)
+            Spacer(minLength: 8)
+            ZStack(alignment: .top) {
+                bottomBar(s: s)
+                if let toast {
+                    Text(toast)
+                        .font(.system(size: 14 * min(s, 1.3), weight: .bold))
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 9)
+                        .background(theme.isDark ? Color.white : Color(hex: 0x1C1530), in: Capsule())
+                        .foregroundStyle(theme.isDark ? Color.black : Color.white)
+                        .offset(y: -50 * min(s, 1.3))
+                        .transition(.opacity.combined(with: .move(edge: .bottom)))
+                }
+            }
         }
         .padding(.bottom, 8)
+    }
+
+    private func say(_ text: String) {
+        toast = text
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
+            if toast == text { toast = nil }
+        }
     }
 
     private var progress: Double {
@@ -108,53 +135,57 @@ struct NowPlayingView: View {
         return min(max(player.currentTime / player.duration, 0), 1)
     }
 
-    private var topBar: some View {
+    private func topBar(s: CGFloat) -> some View {
         HStack {
-            softButton("chevron.down", label: "Close") { dismiss() }
+            softButton("chevron.down", label: "Close", s: s) { dismiss() }
             Spacer()
             Text("Now Playing")
-                .font(.system(size: 13, weight: .bold))
-                .padding(.horizontal, 22)
-                .padding(.vertical, 12)
-                .background(pill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .font(.system(size: 13 * s, weight: .bold))
+                .padding(.horizontal, 22 * s)
+                .padding(.vertical, 12 * s)
+                .background(pill, in: RoundedRectangle(cornerRadius: 14 * s, style: .continuous))
                 .foregroundStyle(.white)
             Spacer()
-            softButton("list.bullet", label: "Up next") { showQueue = true }
+            softButton("list.bullet", label: "Up next", s: s) { showQueue = true }
         }
         .padding(.horizontal, 24)
         .padding(.top, 8)
     }
 
-    private var sideTabs: some View {
+    /// Lyrics and Album tabs pinned to the screen edges, at the middle of the screen.
+    private func sideTabs(s: CGFloat) -> some View {
         HStack {
             Button { showLyrics = true } label: {
                 Text("Lyrics")
-                    .font(.system(size: 12, weight: .bold))
+                    .font(.system(size: 12 * s, weight: .bold))
                     .fixedSize()
                     .rotationEffect(.degrees(-90))
-                    .frame(width: 34, height: 104)
+                    .frame(width: 34 * s, height: 104 * s)
                     .background(pill, in: UnevenRoundedRectangle(bottomTrailingRadius: 18, topTrailingRadius: 18))
                     .foregroundStyle(.white)
             }
+            .accessibilityLabel("Lyrics")
             Spacer()
             Button { Task { await openAlbum() } } label: {
                 Text("Album")
-                    .font(.system(size: 12, weight: .bold))
+                    .font(.system(size: 12 * s, weight: .bold))
                     .fixedSize()
                     .rotationEffect(.degrees(90))
-                    .frame(width: 34, height: 104)
+                    .frame(width: 34 * s, height: 104 * s)
                     .background(LinearGradient(colors: [npPurple, npBlue], startPoint: .top, endPoint: .bottom),
                                 in: UnevenRoundedRectangle(topLeadingRadius: 18, bottomLeadingRadius: 18))
                     .foregroundStyle(.white)
             }
+            .accessibilityLabel("Go to album")
         }
         .buttonStyle(.plain)
+        .frame(maxHeight: .infinity)
         .ignoresSafeArea(edges: .horizontal)
     }
 
-    private var transport: some View {
-        HStack(spacing: 34) {
-            softCircle("backward.end.fill", label: "Previous") { player.previous() }
+    private func transport(s: CGFloat) -> some View {
+        HStack(spacing: 34 * s) {
+            softCircle("backward.end.fill", label: "Previous", s: s) { player.previous() }
             Button { player.togglePlayPause() } label: {
                 ZStack {
                     Circle().fill(npGradient)
@@ -162,67 +193,80 @@ struct NowPlayingView: View {
                         ProgressView().tint(.white)
                     } else {
                         Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                            .font(.system(size: 28, weight: .bold))
+                            .font(.system(size: 28 * s, weight: .bold))
                             .foregroundStyle(.white)
                     }
                 }
-                .frame(width: 78, height: 78)
+                .frame(width: 78 * s, height: 78 * s)
                 .shadow(color: npPurple.opacity(0.45), radius: 14, y: 10)
             }
             .buttonStyle(.plain)
             .accessibilityLabel(player.isPlaying ? "Pause" : "Play")
-            softCircle("forward.end.fill", label: "Next") { player.next() }
+            softCircle("forward.end.fill", label: "Next", s: s) { player.next() }
         }
     }
 
-    private var bottomBar: some View {
+    private func bottomBar(s: CGFloat) -> some View {
         HStack {
-            Button { player.repeatMode = player.repeatMode.next } label: {
+            Button {
+                player.repeatMode = player.repeatMode.next
+                switch player.repeatMode {
+                case .off: say("Repeat off")
+                case .all: say("Repeating the queue")
+                case .one: say("Repeating this song")
+                }
+            } label: {
                 Image(systemName: player.repeatMode == .one ? "repeat.1" : "repeat")
-                    .font(.system(size: 20, weight: .semibold))
+                    .font(.system(size: 20 * s, weight: .semibold))
                     .foregroundStyle(player.repeatMode == .off ? Color.white.opacity(0.75) : Color(hex: 0xB06BFF))
-                    .frame(maxWidth: .infinity, minHeight: 56)
+                    .frame(maxWidth: .infinity, minHeight: 56 * s)
             }
             .accessibilityLabel("Repeat")
-            Button { toggleFavorite() } label: {
+            Button {
+                toggleFavorite()
+                say(favorite ? "Added to favourites" : "Removed from favourites")
+            } label: {
                 Image(systemName: favorite ? "heart.fill" : "heart")
-                    .font(.system(size: 22, weight: .semibold))
+                    .font(.system(size: 22 * s, weight: .semibold))
                     .foregroundStyle(Color(hex: 0xB06BFF))
-                    .frame(maxWidth: .infinity, minHeight: 56)
+                    .frame(maxWidth: .infinity, minHeight: 56 * s)
             }
             .accessibilityLabel("Favourite")
-            Button { player.toggleShuffle() } label: {
+            Button {
+                player.toggleShuffle()
+                say(player.shuffle ? "Shuffle on" : "Shuffle off")
+            } label: {
                 Image(systemName: "shuffle")
-                    .font(.system(size: 20, weight: .semibold))
+                    .font(.system(size: 20 * s, weight: .semibold))
                     .foregroundStyle(player.shuffle ? Color(hex: 0xB06BFF) : Color.white.opacity(0.75))
-                    .frame(maxWidth: .infinity, minHeight: 56)
+                    .frame(maxWidth: .infinity, minHeight: 56 * s)
             }
             .accessibilityLabel("Shuffle")
         }
         .buttonStyle(.plain)
         .padding(.vertical, 6)
-        .background(pill, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .background(pill, in: RoundedRectangle(cornerRadius: 24 * s, style: .continuous))
         .shadow(color: .black.opacity(0.25), radius: 16, y: 10)
         .padding(.horizontal, 22)
     }
 
-    private func softButton(_ icon: String, label: String, action: @escaping () -> Void) -> some View {
+    private func softButton(_ icon: String, label: String, s: CGFloat, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: icon)
-                .font(.system(size: 18, weight: .bold))
-                .frame(width: 46, height: 46)
-                .background(soft, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .font(.system(size: 18 * s, weight: .bold))
+                .frame(width: 46 * s, height: 46 * s)
+                .background(soft, in: RoundedRectangle(cornerRadius: 14 * s, style: .continuous))
                 .modifier(SoftShadow(dark: theme.isDark))
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
     }
 
-    private func softCircle(_ icon: String, label: String, action: @escaping () -> Void) -> some View {
+    private func softCircle(_ icon: String, label: String, s: CGFloat, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: icon)
-                .font(.system(size: 18, weight: .bold))
-                .frame(width: 54, height: 54)
+                .font(.system(size: 18 * s, weight: .bold))
+                .frame(width: 54 * s, height: 54 * s)
                 .background(soft, in: Circle())
                 .modifier(SoftShadow(dark: theme.isDark))
         }

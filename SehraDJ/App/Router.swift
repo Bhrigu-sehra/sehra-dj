@@ -25,6 +25,15 @@ final class Router: ObservableObject {
         }
     }
 
+    /// Tapping the tab you're already on goes back to its first screen, like every iOS app.
+    func popToRoot(_ t: MainTab) {
+        switch t {
+        case .home: homePath = NavigationPath()
+        case .search: searchPath = NavigationPath()
+        case .library: libraryPath = NavigationPath()
+        }
+    }
+
     func open(_ item: BaseItem) {
         showNowPlaying = false
         switch tab {
