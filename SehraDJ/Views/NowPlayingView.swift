@@ -28,8 +28,13 @@ struct NowPlayingView: View {
         ZStack {
             background.ignoresSafeArea()
             if let t = player.current {
-                content(t)
-                    .frame(maxWidth: 520)
+                GeometryReader { geo in
+                    // The dial scales with the screen: smaller on an iPhone SE, bigger on a Pro Max or iPad.
+                    let dial = max(200, min(geo.size.width * 0.72, geo.size.height * 0.36, 380))
+                    content(t, dial: dial)
+                        .frame(maxWidth: 560)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
             } else {
                 Text("Nothing playing").foregroundStyle(theme.subtext)
             }
@@ -54,12 +59,12 @@ struct NowPlayingView: View {
         }
     }
 
-    private func content(_ t: Track) -> some View {
+    private func content(_ t: Track, dial: CGFloat) -> some View {
         VStack(spacing: 0) {
             topBar
             VolumeDial(volume: volume, track: t, soft: soft, trackColor: theme.isDark ? theme.line : Color(hex: 0xD6DAE6))
-                .frame(width: 270, height: 270)
-                .padding(.top, 18)
+                .frame(width: dial, height: dial)
+                .padding(.top, dial < 250 ? 8 : 18)
             VStack(spacing: 4) {
                 Text(t.title)
                     .font(.system(size: 24, weight: .heavy))
