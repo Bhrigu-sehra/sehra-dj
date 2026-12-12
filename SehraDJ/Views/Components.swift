@@ -113,6 +113,7 @@ struct TrackRow: View {
     let item: BaseItem
     var showArtwork = true
     var number: Int?
+    var rank: Int?
     let onTap: () -> Void
 
     @EnvironmentObject private var router: Router
@@ -171,6 +172,12 @@ struct TrackRow: View {
         HStack(spacing: 4) {
             Button(action: onTap) {
                 HStack(spacing: 12) {
+                    if let rank {
+                        Text("\(rank)")
+                            .font(.system(size: 14, weight: .semibold).monospacedDigit())
+                            .foregroundStyle(theme.subtext)
+                            .frame(minWidth: 22)
+                    }
                     if showArtwork {
                         ArtworkView(itemId: item.imageItemId, size: 120, cornerRadius: 8)
                             .frame(width: 48, height: 48)

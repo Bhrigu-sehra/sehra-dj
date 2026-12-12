@@ -123,12 +123,8 @@ struct ArtistDetailView: View {
 
     var body: some View {
         ScrollView {
+            hero
             VStack(spacing: 18) {
-                ArtworkView(itemId: artist.id, size: 600, circle: true)
-                    .frame(width: 180, height: 180)
-                    .shadow(color: .black.opacity(0.3), radius: 20, y: 10)
-                    .padding(.top, 8)
-                Text(artist.title).font(.system(size: 28, weight: .heavy)).multilineTextAlignment(.center)
                 PlayShuffleButtons(play: { player.playItems(songs, from: artist.title) },
                                    shuffle: { player.playItems(songs, shuffled: true, from: artist.title) })
                     .disabled(songs.isEmpty)
@@ -169,7 +165,7 @@ struct ArtistDetailView: View {
                 case .songs:
                     LazyVStack(spacing: 2) {
                         ForEach(Array(songs.enumerated()), id: \.element.id) { i, s in
-                            TrackRow(item: s) { player.playItems(songs, startAt: i, from: artist.title) }
+                            TrackRow(item: s, rank: i + 1) { player.playItems(songs, startAt: i, from: artist.title) }
                         }
                     }
                 case .albums:
@@ -181,10 +177,12 @@ struct ArtistDetailView: View {
                 }
             }
             .padding(.horizontal, 20)
+            .padding(.top, 16)
             .padding(.bottom, 20)
             .frame(maxWidth: 760)
             .frame(maxWidth: .infinity)
         }
+        .ignoresSafeArea(edges: .top)
         .screenChrome()
         .navigationBarTitleDisplayMode(.inline)
         .task { if songs.isEmpty && albums.isEmpty { await load() } }
@@ -204,6 +202,28 @@ struct ArtistDetailView: View {
         } catch {
             self.error = friendlyError(error)
         }
+    }
+
+    /// Big full-width artist photo with the name over it, fading into the page.
+    private var hero: some View {
+        ZStack(alignment: .bottomLeading) {
+            ArtworkView(itemId: artist.id, size: 1000, cornerRadius: 0)
+                .frame(maxWidth: .infinity)
+                .frame(height: 340)
+            LinearGradient(colors: [.clear, .black.opacity(0.15), (theme.backgroundColors.first ?? .black).opacity(0.95)],
+                           startPoint: .top, endPoint: .bottom)
+                .frame(height: 340)
+            Text(artist.title)
+                .font(.system(size: 40, weight: .black))
+                .foregroundStyle(.white)
+                .shadow(color: .black.opacity(0.4), radius: 8)
+                .lineLimit(2)
+                .minimumScaleFactor(0.6)
+                .padding(.horizontal, 20)
+                .padding(.bottom, 14)
+        }
+        .frame(height: 340)
+        .clipped()
     }
 
     private func loadSongs() async {
