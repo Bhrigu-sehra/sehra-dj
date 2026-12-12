@@ -68,6 +68,15 @@ struct LibraryView: View {
     @State private var artistFilter: BaseItem?
     @State private var favoritesOnly = false
     @State private var showArtistPicker = false
+    @State private var songsGeneration = 0
+    @EnvironmentObject private var favorites: FavoritesStore
+
+    /// What the Songs list shows. The favourites filter is also applied here, so the list is right
+    /// even if a slow server response comes back late.
+    private var shownSongs: [BaseItem] {
+        favoritesOnly ? songs.filter { favorites.isFavorite($0) } : songs
+    }
+    private var filtersOn: Bool { favoritesOnly || artistFilter != nil }
     private var songSort: SongSort { SongSort(rawValue: songSortRaw) ?? .az }
     @State private var loading = false
     @State private var error: String?
@@ -210,18 +219,26 @@ struct LibraryView: View {
             }
         case .songs:
             LazyVStack(spacing: 2) {
-                if !songs.isEmpty {
-                    PlayShuffleButtons(play: { player.playItems(songs, from: "Your songs") }, shuffle: {
-                        Task {
-                            if let s = try? await session.client?.randomSongs(limit: 5000) { player.playItems(s, from: "Shuffle all") }
+                if !shownSongs.isEmpty {
+                    PlayShuffleButtons(play: { player.playItems(shownSongs, from: "Your songs") }, shuffle: {
+                        if filtersOn {
+                            player.playItems(shownSongs, shuffled: true, from: "Your songs")
+                        } else {
+                            Task {
+                                if let s = try? await session.client?.randomSongs(limit: 5000) { player.playItems(s, from: "Shuffle all") }
+                            }
                         }
                     })
                     .padding(.bottom, 8)
+                } else if favoritesOnly && !loading {
+                    Text("No favourites yet. Tap the + next to a song to add it.")
+                        .foregroundStyle(theme.subtext)
+                        .padding(.vertical, 20)
                 }
-                ForEach(Array(songs.enumerated()), id: \.element.id) { i, s in
+                ForEach(Array(shownSongs.enumerated()), id: \.element.id) { i, s in
                     TrackRow(item: s) { player.playItems([s]) }
                         .onAppear {
-                            if i == songs.count - 20 { Task { await loadMoreSongs() } }
+                            if i == shownSongs.count - 20 { Task { await loadMoreSongs() } }
                         }
                 }
             }
@@ -240,9 +257,12 @@ struct LibraryView: View {
             case .albums: albums = try await c.albums(sortBy: albumSort.sortBy, order: albumSort.order)
             case .artists: artists = try await c.artists()
             case .songs:
-                songs = try await c.songs(limit: 300, startIndex: 0, sortBy: songSort.sortBy, order: songSort.order,
-                                          artistId: artistFilter?.id, favoritesOnly: favoritesOnly)
-                songsExhausted = songs.count < 300
+                let gen = songsGeneration
+                let result = try await c.songs(limit: 300, startIndex: 0, sortBy: songSort.sortBy, order: songSort.order,
+                                               artistId: artistFilter?.id, favoritesOnly: favoritesOnly)
+                guard gen == songsGeneration else { return } // filters changed while loading
+                songs = result
+                songsExhausted = result.count < 300
             }
         } catch {
             self.error = friendlyError(error)
@@ -250,8 +270,10 @@ struct LibraryView: View {
     }
 
     private func reloadSongs() {
+        songsGeneration += 1
         songs = []
         songsExhausted = false
+        loading = false
         Task { await load(force: true) }
     }
 
@@ -259,8 +281,10 @@ struct LibraryView: View {
         guard let c = session.client, !songsExhausted, !loading else { return }
         loading = true
         defer { loading = false }
+        let gen = songsGeneration
         if let more = try? await c.songs(limit: 300, startIndex: songs.count, sortBy: songSort.sortBy, order: songSort.order,
-                                         artistId: artistFilter?.id, favoritesOnly: favoritesOnly) {
+                                         artistId: artistFilter?.id, favoritesOnly: favoritesOnly),
+           gen == songsGeneration {
             songs += more
             songsExhausted = more.count < 300
         }

@@ -160,7 +160,10 @@ final class JellyfinClient {
         var q = ["IncludeItemTypes": "Audio", "SortBy": sortBy, "SortOrder": order,
                  "Limit": String(limit), "StartIndex": String(startIndex)]
         if let artistId { q["ArtistIds"] = artistId }
-        if favoritesOnly { q["Filters"] = "IsFavorite" }
+        if favoritesOnly {
+            q["Filters"] = "IsFavorite"
+            q["IsFavorite"] = "true"
+        }
         return try await items(q)
     }
 
