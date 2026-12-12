@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 enum MainTab: String, CaseIterable {
     case home, search, library
@@ -97,6 +98,7 @@ struct MainView: View {
 
 struct MiniPlayerView: View {
     @EnvironmentObject private var player: Player
+    @EnvironmentObject private var router: Router
     @Environment(\.theme) private var theme
     var open: () -> Void
 
@@ -110,6 +112,31 @@ struct MiniPlayerView: View {
                     Text(t.artist).font(.system(size: 12)).foregroundStyle(theme.subtext).lineLimit(1)
                 }
                 Spacer(minLength: 4)
+                // Tap opens the queue; long press says how many songs are in it.
+                Image(systemName: "list.bullet")
+                    .font(.system(size: 18, weight: .semibold))
+                    .frame(width: 40, height: 44)
+                    .overlay(alignment: .topTrailing) {
+                        if player.userCount > 0 {
+                            Text("\(player.userCount)")
+                                .font(.system(size: 10, weight: .heavy))
+                                .padding(.horizontal, 4)
+                                .frame(minWidth: 16, minHeight: 16)
+                                .background(theme.accent, in: Capsule())
+                                .foregroundStyle(theme.onAccent)
+                                .offset(x: -2, y: 6)
+                        }
+                    }
+                    .contentShape(Rectangle())
+                    .onTapGesture { router.showQueue = true }
+                    .onLongPressGesture(minimumDuration: 0.4) {
+                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                        router.showToast(queueSummary, opensQueue: true)
+                    }
+                    .accessibilityElement()
+                    .accessibilityLabel("Queue, \(queueSummary)")
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityAction { router.showQueue = true }
                 Button { player.togglePlayPause() } label: {
                     Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
                         .font(.system(size: 22, weight: .semibold))
@@ -139,6 +166,15 @@ struct MiniPlayerView: View {
             .contentShape(Rectangle())
             .onTapGesture(perform: open)
         }
+    }
+
+    private var queueSummary: String {
+        let mine = player.userCount
+        let rest = player.contextUpNext.count
+        func songs(_ n: Int) -> String { n == 1 ? "1 song" : "\(n) songs" }
+        if mine == 0 && rest == 0 { return "Queue is empty" }
+        if mine == 0 { return "\(songs(rest)) up next" }
+        return "\(songs(mine)) in your queue, \(rest) more after"
     }
 }
 

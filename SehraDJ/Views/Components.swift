@@ -348,8 +348,11 @@ struct SongActionsSheet: View {
 
     private func startRadio() async {
         guard let c = session.client else { return }
-        if let mix = try? await c.instantMix(itemId: item.id), !mix.isEmpty {
-            player.playItems(mix)
+        if let mix = try? await c.instantMix(itemId: item.id, limit: 50), !mix.isEmpty {
+            // Your song first, then up to 49 similar ones.
+            let rest = mix.filter { $0.id != item.id }.prefix(49)
+            player.playItems([item] + rest, from: "Radio: \(item.title)")
+            router.showToast("Radio started: \(rest.count + 1) songs like this one")
             dismiss()
         } else {
             toast = "Couldn't start radio for this song"

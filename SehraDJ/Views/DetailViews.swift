@@ -38,7 +38,7 @@ struct CollectionDetailView: View {
                 }
                 .padding(.horizontal, 20)
                 HStack(spacing: 12) {
-                    PlayShuffleButtons(play: { player.playItems(tracks) }, shuffle: { player.playItems(tracks, shuffled: true) })
+                    PlayShuffleButtons(play: { player.playItems(tracks, from: collection.title) }, shuffle: { player.playItems(tracks, shuffled: true, from: collection.title) })
                     Button {
                         let f = !(favorite ?? collection.isFavorite)
                         favorite = f
@@ -62,7 +62,7 @@ struct CollectionDetailView: View {
                 LazyVStack(spacing: 2) {
                     ForEach(Array(tracks.enumerated()), id: \.element.id) { i, t in
                         TrackRow(item: t, showArtwork: isPlaylist, number: t.indexNumber ?? (i + 1)) {
-                            player.playItems(tracks, startAt: i)
+                            player.playItems(tracks, startAt: i, from: collection.title)
                         }
                     }
                 }
@@ -155,7 +155,7 @@ struct ArtistDetailView: View {
         guard let c = session.client else { return }
         do {
             let songs = try await c.artistSongs(artistId: artist.id)
-            player.playItems(songs, shuffled: shuffled)
+            player.playItems(songs, shuffled: shuffled, from: artist.title)
         } catch {
             player.lastError = friendlyError(error)
         }

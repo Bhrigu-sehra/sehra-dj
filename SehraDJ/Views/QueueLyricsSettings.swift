@@ -9,32 +9,77 @@ struct QueueView: View {
         NavigationStack {
             List {
                 if let cur = player.current {
-                    Section("Now playing") {
+                    Section {
                         row(cur, highlight: true)
+                    } header: { header("Now playing") }
+                }
+                if player.userCount > 0 {
+                    Section {
+                        ForEach(Array(player.userQueue.enumerated()), id: \.offset) { offset, t in
+                            queueRow(t, at: player.index + 1 + offset)
+                        }
+                    } header: {
+                        HStack {
+                            header("Next in queue")
+                            Spacer()
+                            Button("Clear") { withAnimation { player.clearUserQueue() } }
+                                .font(.system(size: 14, weight: .bold))
+                                .foregroundStyle(theme.accent)
+                        }
                     }
                 }
-                Section(player.upNext.isEmpty ? "Up next" : "Up next · \(player.upNext.count) songs") {
-                    ForEach(Array(player.upNext.prefix(300).enumerated()), id: \.offset) { offset, t in
-                        Button { player.jump(to: player.index + 1 + offset) } label: { row(t, highlight: false) }
-                            .buttonStyle(.plain)
-                            .swipeActions {
-                                Button(role: .destructive) {
-                                    player.removeFromQueue(at: player.index + 1 + offset)
-                                } label: { Label("Remove", systemImage: "trash") }
-                            }
+                let ctx = player.contextUpNext
+                if !ctx.isEmpty {
+                    Section {
+                        ForEach(Array(ctx.prefix(300).enumerated()), id: \.offset) { offset, t in
+                            queueRow(t, at: player.index + 1 + player.userCount + offset)
+                        }
+                    } header: {
+                        header(player.contextName.map { "Next from: \($0)" } ?? "Next up")
                     }
                 }
-                .listRowBackground(Color.clear)
+                if player.upNext.isEmpty {
+                    Text("Nothing queued after this song. Swipe right on any song, or use ⋯ > Add to queue.")
+                        .font(.footnote)
+                        .foregroundStyle(theme.subtext)
+                        .listRowBackground(Color.clear)
+                }
             }
             .listStyle(.plain)
             .themedBackground()
             .navigationTitle("Queue")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Menu("Clear queue") {
+                        Button("Clear songs I added", role: .destructive) { player.clearUserQueue() }
+                            .disabled(player.userCount == 0)
+                        Button("Clear everything after this song", role: .destructive) { player.clearUpNext() }
+                    }
+                    .disabled(player.upNext.isEmpty)
+                }
                 ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } }
             }
         }
         .presentationBackground(theme.backgroundColors.first ?? .black)
+    }
+
+    private func header(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 15, weight: .heavy))
+            .foregroundStyle(theme.text)
+            .textCase(nil)
+    }
+
+    private func queueRow(_ t: Track, at i: Int) -> some View {
+        Button { player.jump(to: i) } label: { row(t, highlight: false) }
+            .buttonStyle(.plain)
+            .listRowBackground(Color.clear)
+            .swipeActions {
+                Button(role: .destructive) {
+                    player.removeFromQueue(at: i)
+                } label: { Label("Remove", systemImage: "trash") }
+            }
     }
 
     private func row(_ t: Track, highlight: Bool) -> some View {

@@ -24,15 +24,24 @@ private struct SavedPlayback: Codable {
     var position: TimeInterval
     var shuffle: Bool
     var repeatMode: RepeatMode
+    var userCount: Int?
+    var contextName: String?
 }
 
 /// The audio engine. AVQueuePlayer for playback (always holding the next song so changes are gapless),
 /// MPNowPlayingInfoCenter + MPRemoteCommandCenter so the lock screen, AirPods, CarPlay's Now Playing
 /// screen and steering wheel buttons all work.
+///
+/// The queue works like Spotify's: `queue` is one list, and the `userCount` songs right after the
+/// current one are the ones you added yourself ("Next in queue"). Everything after those comes from
+/// whatever you were playing (album, playlist, radio). Starting something new replaces only that
+/// second part; your own songs stay until you play them or clear them.
 @MainActor
 final class Player: ObservableObject {
     @Published private(set) var queue: [Track] = []
     @Published private(set) var index: Int = 0
+    @Published private(set) var userCount: Int = 0
+    @Published private(set) var contextName: String?
     @Published private(set) var isPlaying = false
     @Published private(set) var isBuffering = false
     @Published private(set) var currentTime: TimeInterval = 0
@@ -48,7 +57,12 @@ final class Player: ObservableObject {
 
     var current: Track? { queue.indices.contains(index) ? queue[index] : nil }
     var upNext: [Track] { index + 1 < queue.count ? Array(queue[(index + 1)...]) : [] }
+    /// Songs you added yourself, in order.
+    var userQueue: [Track] { Array(upNext.prefix(userCount)) }
+    /// What plays after your own songs.
+    var contextUpNext: [Track] { Array(upNext.dropFirst(userCount)) }
 
+    /// The context in its original order (used to undo shuffle). Never contains your own added songs.
     private var original: [Track] = []
     private let player = AVQueuePlayer()
     private var itemIndex: [ObjectIdentifier: Int] = [:]
@@ -73,23 +87,33 @@ final class Player: ObservableObject {
 
     // MARK: - Public controls
 
-    func play(_ tracks: [Track], startAt: Int = 0, shuffled: Bool = false) {
+    /// Play a list (album, playlist, search results...). Your own queued songs are kept and play
+    /// right after the chosen song, then the rest of the new list continues.
+    func play(_ tracks: [Track], startAt: Int = 0, shuffled: Bool = false, from name: String? = nil) {
         guard !tracks.isEmpty else { return }
+        let kept = userQueue
         original = tracks
+        contextName = name
+        var context: [Track]
+        var start: Int
         if shuffled {
-            queue = tracks.shuffled()
+            context = tracks.shuffled()
+            start = 0
             shuffle = true
-            index = 0
         } else {
-            queue = tracks
+            context = tracks
+            start = min(max(startAt, 0), tracks.count - 1)
             shuffle = false
-            index = min(max(startAt, 0), tracks.count - 1)
         }
+        context.insert(contentsOf: kept, at: start + 1)
+        queue = context
+        index = start
+        userCount = kept.count
         startCurrent(at: 0)
     }
 
-    func playItems(_ items: [BaseItem], startAt: Int = 0, shuffled: Bool = false) {
-        play(items.filter { $0.type == "Audio" || $0.type == nil }.map(Track.init), startAt: startAt, shuffled: shuffled)
+    func playItems(_ items: [BaseItem], startAt: Int = 0, shuffled: Bool = false, from name: String? = nil) {
+        play(items.filter { $0.type == "Audio" || $0.type == nil }.map(Track.init), startAt: startAt, shuffled: shuffled, from: name)
     }
 
     func togglePlayPause() {
@@ -116,8 +140,10 @@ final class Player: ObservableObject {
         guard !queue.isEmpty else { return }
         if index + 1 < queue.count {
             index += 1
+            if userCount > 0 { userCount -= 1 }
         } else if repeatMode == .all {
             index = 0
+            userCount = 0
         } else {
             return
         }
@@ -134,9 +160,25 @@ final class Player: ObservableObject {
         startCurrent(at: 0)
     }
 
+    /// Jump to a song further down the queue (tapped in the queue screen).
     func jump(to i: Int) {
-        guard queue.indices.contains(i) else { return }
-        index = i
+        guard queue.indices.contains(i), i > index else {
+            if queue.indices.contains(i) { index = i; startCurrent(at: 0) }
+            return
+        }
+        let userEnd = index + userCount
+        if i <= userEnd {
+            // Jumping inside your own songs: the ones before it are skipped.
+            userCount = userEnd - i
+            index = i
+        } else {
+            // Jumping into the context: your own songs move along and stay next.
+            let kept = userQueue
+            if !kept.isEmpty { queue.removeSubrange((index + 1)...userEnd) }
+            let target = i - kept.count
+            queue.insert(contentsOf: kept, at: target + 1)
+            index = target
+        }
         startCurrent(at: 0)
     }
 
@@ -149,15 +191,22 @@ final class Player: ObservableObject {
 
     func toggleShuffle() {
         guard let cur = current else { shuffle.toggle(); return }
+        let kept = userQueue
         if shuffle {
-            queue = original
-            index = original.firstIndex(of: cur) ?? 0
+            var ctx = original
+            let at = ctx.firstIndex(of: cur) ?? 0
+            if ctx.indices.contains(at) && ctx[at] == cur {
+                ctx.insert(contentsOf: kept, at: at + 1)
+                queue = ctx
+                index = at
+            } else {
+                queue = [cur] + kept + ctx
+                index = 0
+            }
             shuffle = false
         } else {
-            var rest = queue
-            rest.remove(at: index)
-            rest.shuffle()
-            queue = [cur] + rest
+            let rest = Array(queue[(index + 1 + kept.count)...]).shuffled()
+            queue = [cur] + kept + rest
             index = 0
             shuffle = true
         }
@@ -165,25 +214,50 @@ final class Player: ObservableObject {
         saveState()
     }
 
+    /// "Play next": goes to the top of your own queue.
     func addNext(_ track: Track) {
         if queue.isEmpty { play([track]); return }
         queue.insert(track, at: index + 1)
-        original.append(track)
+        userCount += 1
         rebuildUpcoming()
+        saveState()
     }
 
+    /// "Add to queue": goes to the end of your own queue, before the album or playlist continues.
     func addToQueue(_ track: Track) {
         if queue.isEmpty { play([track]); return }
-        queue.append(track)
-        original.append(track)
+        queue.insert(track, at: index + 1 + userCount)
+        userCount += 1
         rebuildUpcoming()
+        saveState()
     }
 
     func removeFromQueue(at i: Int) {
         guard queue.indices.contains(i), i != index else { return }
+        if i > index && i <= index + userCount { userCount -= 1 }
         queue.remove(at: i)
         if i < index { index -= 1 }
         rebuildUpcoming()
+        saveState()
+    }
+
+    /// Clears only the songs you added yourself.
+    func clearUserQueue() {
+        guard userCount > 0 else { return }
+        queue.removeSubrange((index + 1)...(index + userCount))
+        userCount = 0
+        rebuildUpcoming()
+        saveState()
+    }
+
+    /// Clears everything after the current song (your songs and the rest of the album/playlist).
+    func clearUpNext() {
+        guard index + 1 < queue.count else { return }
+        queue.removeSubrange((index + 1)...)
+        userCount = 0
+        if let cur = current { original = [cur] }
+        rebuildUpcoming()
+        saveState()
     }
 
     /// "Continue": restore the saved queue and position and start playing.
@@ -194,6 +268,8 @@ final class Player: ObservableObject {
         queue = saved.queue
         original = saved.original.isEmpty ? saved.queue : saved.original
         index = min(saved.index, saved.queue.count - 1)
+        userCount = min(saved.userCount ?? 0, max(0, saved.queue.count - index - 1))
+        contextName = saved.contextName
         shuffle = saved.shuffle
         repeatMode = saved.repeatMode
         startCurrent(at: saved.position)
@@ -212,6 +288,7 @@ final class Player: ObservableObject {
         queue = []
         original = []
         index = 0
+        userCount = 0
         isPlaying = false
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
     }
@@ -372,6 +449,7 @@ final class Player: ObservableObject {
         if i != index {
             // AVQueuePlayer moved on by itself (gapless advance).
             if let previous = reportedItemId { reportStopped(previous, atEnd: true) }
+            if i == index + 1 && userCount > 0 { userCount -= 1 } else if i <= index { userCount = 0 }
             index = i
             currentTime = 0
             trackDidChange()
@@ -538,9 +616,13 @@ final class Player: ObservableObject {
 
     func saveState() {
         guard !queue.isEmpty else { return }
-        let saved = SavedPlayback(queue: Array(queue.prefix(1000)), original: Array(original.prefix(1000)),
-                                  index: min(index, 999), position: currentTime,
-                                  shuffle: shuffle, repeatMode: repeatMode)
+        // Keep the save small: a window around the current song.
+        let lo = max(0, index - 50)
+        let hi = min(queue.count, index + 1000)
+        let saved = SavedPlayback(queue: Array(queue[lo..<hi]), original: Array(original.prefix(1500)),
+                                  index: index - lo, position: currentTime,
+                                  shuffle: shuffle, repeatMode: repeatMode,
+                                  userCount: userCount, contextName: contextName)
         if let data = try? JSONEncoder().encode(saved) {
             UserDefaults.standard.set(data, forKey: Self.saveKey)
             hasSavedSession = true

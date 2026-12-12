@@ -106,7 +106,7 @@ struct HomeView: View {
         defer { shuffling = false }
         do {
             let songs = try await c.randomSongs(limit: 5000)
-            player.playItems(songs)
+            player.playItems(songs, from: "Shuffle all")
         } catch {
             player.lastError = friendlyError(error)
         }

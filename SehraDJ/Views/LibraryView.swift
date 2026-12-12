@@ -139,15 +139,15 @@ struct LibraryView: View {
         case .songs:
             LazyVStack(spacing: 2) {
                 if !songs.isEmpty {
-                    PlayShuffleButtons(play: { player.playItems(songs) }, shuffle: {
+                    PlayShuffleButtons(play: { player.playItems(songs, from: "Your songs") }, shuffle: {
                         Task {
-                            if let s = try? await session.client?.randomSongs(limit: 300) { player.playItems(s) }
+                            if let s = try? await session.client?.randomSongs(limit: 5000) { player.playItems(s, from: "Shuffle all") }
                         }
                     })
                     .padding(.bottom, 8)
                 }
                 ForEach(Array(songs.enumerated()), id: \.element.id) { i, s in
-                    TrackRow(item: s) { player.playItems(songs, startAt: i) }
+                    TrackRow(item: s) { player.playItems(songs, startAt: i, from: "Your songs") }
                         .onAppear {
                             if i == songs.count - 20 { Task { await loadMoreSongs() } }
                         }
