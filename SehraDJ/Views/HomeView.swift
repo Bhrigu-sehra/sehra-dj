@@ -9,6 +9,7 @@ struct HomeView: View {
     @State private var recentlyAdded: [BaseItem] = []
     @State private var favorites: [BaseItem] = []
     @State private var playlists: [BaseItem] = []
+    @State private var topArtists: [BaseItem] = []
     @State private var loading = false
     @State private var error: String?
     @State private var shuffling = false
@@ -30,6 +31,31 @@ struct HomeView: View {
                 header
                 quickStart.padding(.horizontal, 20)
                 LoadingOrError(loading: loading && recentlyAdded.isEmpty, error: error) { Task { await load() } }
+                if !topArtists.isEmpty {
+                    VStack(alignment: .leading, spacing: 12) {
+                        SectionHeader(title: "Your top artists")
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 160), spacing: 10)], spacing: 10) {
+                            ForEach(topArtists.prefix(8)) { a in
+                                NavigationLink(value: a) {
+                                    HStack(spacing: 10) {
+                                        ArtworkView(itemId: a.id, size: 160, circle: true)
+                                            .frame(width: 48, height: 48)
+                                        Text(a.title)
+                                            .font(.system(size: 14, weight: .bold))
+                                            .lineLimit(2)
+                                            .multilineTextAlignment(.leading)
+                                        Spacer(minLength: 0)
+                                    }
+                                    .padding(8)
+                                    .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
+                                    .background(theme.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 20)
+                }
                 HorizontalShelf(title: "Recently played", items: recentAlbums)
                 HorizontalShelf(title: "Your playlists", items: playlists)
                 HorizontalShelf(title: "Recently added", items: recentlyAdded)
@@ -122,14 +148,30 @@ struct HomeView: View {
             async let played = c.recentlyPlayedSongs(limit: 80)
             async let favs = c.favorites(types: "MusicAlbum,Playlist", limit: 30)
             async let lists = c.playlists()
+            async let mostPlayed = c.mostPlayedSongs()
             recentlyAdded = try await added
             let songs = (try? await played) ?? []
             recentAlbums = try await albumsFrom(songs: songs, client: c)
             favorites = (try? await favs) ?? []
             playlists = (try? await lists) ?? []
+            topArtists = Self.topArtists(from: (try? await mostPlayed) ?? [])
         } catch {
             self.error = friendlyError(error)
         }
+    }
+
+    /// Adds up play counts per artist across your most played songs and keeps the top 12.
+    static func topArtists(from songs: [BaseItem]) -> [BaseItem] {
+        var plays: [String: Int] = [:]
+        var names: [String: String] = [:]
+        for s in songs {
+            guard let a = (s.albumArtists?.first ?? s.artistItems?.first) else { continue }
+            plays[a.id, default: 0] += max(s.userData?.playCount ?? 1, 1)
+            names[a.id] = a.name
+        }
+        return plays.sorted { $0.value > $1.value }
+            .prefix(12)
+            .map { BaseItem.artist(id: $0.key, name: names[$0.key]) }
     }
 
     /// Turn recently played songs into a list of their albums, most recent first.

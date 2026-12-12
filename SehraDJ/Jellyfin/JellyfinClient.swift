@@ -195,6 +195,11 @@ final class JellyfinClient {
                          "Filters": "IsPlayed", "Limit": String(limit)])
     }
 
+    func mostPlayedSongs(limit: Int = 400) async throws -> [BaseItem] {
+        try await items(["IncludeItemTypes": "Audio", "SortBy": "PlayCount", "SortOrder": "Descending",
+                         "Filters": "IsPlayed", "Limit": String(limit)])
+    }
+
     func recentlyAddedAlbums(limit: Int = 20) async throws -> [BaseItem] {
         try await albums(sortBy: "DateCreated", order: "Descending", limit: limit)
     }
