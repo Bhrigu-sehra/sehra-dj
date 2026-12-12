@@ -23,6 +23,34 @@ enum AlbumSort: String, CaseIterable {
     var order: String { self == .name ? "Ascending" : "Descending" }
 }
 
+enum SongSort: String, CaseIterable {
+    case az = "A to Z"
+    case za = "Z to A"
+    case mostPlayed = "Most played"
+    case recentlyAdded = "Recently added"
+    case recentlyPlayed = "Recently played"
+    case artist = "Artist"
+    case album = "Album"
+
+    var sortBy: String {
+        switch self {
+        case .az, .za: return "SortName"
+        case .mostPlayed: return "PlayCount,SortName"
+        case .recentlyAdded: return "DateCreated,SortName"
+        case .recentlyPlayed: return "DatePlayed,SortName"
+        case .artist: return "AlbumArtist,Album,ParentIndexNumber,IndexNumber"
+        case .album: return "Album,ParentIndexNumber,IndexNumber"
+        }
+    }
+
+    var order: String {
+        switch self {
+        case .za, .mostPlayed, .recentlyAdded, .recentlyPlayed: return "Descending"
+        default: return "Ascending"
+        }
+    }
+}
+
 struct LibraryView: View {
     @EnvironmentObject private var session: AppSession
     @EnvironmentObject private var player: Player
@@ -36,6 +64,11 @@ struct LibraryView: View {
     @State private var artists: [BaseItem] = []
     @State private var songs: [BaseItem] = []
     @State private var songsExhausted = false
+    @AppStorage("songSort") private var songSortRaw = SongSort.az.rawValue
+    @State private var artistFilter: BaseItem?
+    @State private var favoritesOnly = false
+    @State private var showArtistPicker = false
+    private var songSort: SongSort { SongSort(rawValue: songSortRaw) ?? .az }
     @State private var loading = false
     @State private var error: String?
 
@@ -59,6 +92,12 @@ struct LibraryView: View {
         .screenChrome()
         .toolbar(.hidden, for: .navigationBar)
         .task(id: section) { await load(force: false) }
+        .onChange(of: songSortRaw) { _, _ in reloadSongs() }
+        .onChange(of: artistFilter?.id) { _, _ in reloadSongs() }
+        .onChange(of: favoritesOnly) { _, _ in reloadSongs() }
+        .sheet(isPresented: $showArtistPicker) {
+            ArtistPickerSheet { artistFilter = $0 }
+        }
         .onChange(of: albumSortRaw) { _, _ in
             albums = []
             Task { await load(force: true) }
@@ -88,6 +127,29 @@ struct LibraryView: View {
                     }
                     .buttonStyle(.plain)
                 }
+                if section == .songs {
+                    Menu {
+                        Picker("Sort", selection: $songSortRaw) {
+                            ForEach(SongSort.allCases, id: \.self) { Text($0.rawValue).tag($0.rawValue) }
+                        }
+                    } label: { chipLabel(songSort.rawValue, icon: "arrow.up.arrow.down", on: false) }
+                    Button { showArtistPicker = true } label: {
+                        chipLabel(artistFilter?.title ?? "Artist", icon: "person", on: artistFilter != nil)
+                    }
+                    .buttonStyle(.plain)
+                    if artistFilter != nil {
+                        Button { artistFilter = nil } label: {
+                            Image(systemName: "xmark").font(.system(size: 12, weight: .bold))
+                                .frame(width: 36, height: 36).background(theme.card, in: Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Clear artist filter")
+                    }
+                    Button { favoritesOnly.toggle() } label: {
+                        chipLabel("Favourites", icon: favoritesOnly ? "checkmark.circle.fill" : "plus.circle", on: favoritesOnly)
+                    }
+                    .buttonStyle(.plain)
+                }
                 if section == .albums {
                     Menu {
                         Picker("Sort", selection: $albumSortRaw) {
@@ -103,6 +165,16 @@ struct LibraryView: View {
                 }
             }
         }
+    }
+
+    private func chipLabel(_ text: String, icon: String, on: Bool) -> some View {
+        Label(text, systemImage: icon)
+            .font(.system(size: 14, weight: .bold))
+            .lineLimit(1)
+            .padding(.horizontal, 14)
+            .frame(minHeight: 36)
+            .background(on ? theme.accent : theme.card, in: Capsule())
+            .foregroundStyle(on ? theme.onAccent : theme.text)
     }
 
     @ViewBuilder
@@ -168,7 +240,8 @@ struct LibraryView: View {
             case .albums: albums = try await c.albums(sortBy: albumSort.sortBy, order: albumSort.order)
             case .artists: artists = try await c.artists()
             case .songs:
-                songs = try await c.songs(limit: 300, startIndex: 0)
+                songs = try await c.songs(limit: 300, startIndex: 0, sortBy: songSort.sortBy, order: songSort.order,
+                                          artistId: artistFilter?.id, favoritesOnly: favoritesOnly)
                 songsExhausted = songs.count < 300
             }
         } catch {
@@ -176,13 +249,60 @@ struct LibraryView: View {
         }
     }
 
+    private func reloadSongs() {
+        songs = []
+        songsExhausted = false
+        Task { await load(force: true) }
+    }
+
     private func loadMoreSongs() async {
         guard let c = session.client, !songsExhausted, !loading else { return }
         loading = true
         defer { loading = false }
-        if let more = try? await c.songs(limit: 300, startIndex: songs.count) {
+        if let more = try? await c.songs(limit: 300, startIndex: songs.count, sortBy: songSort.sortBy, order: songSort.order,
+                                         artistId: artistFilter?.id, favoritesOnly: favoritesOnly) {
             songs += more
             songsExhausted = more.count < 300
         }
+    }
+}
+
+struct ArtistPickerSheet: View {
+    @EnvironmentObject private var session: AppSession
+    @Environment(\.theme) private var theme
+    @Environment(\.dismiss) private var dismiss
+    let picked: (BaseItem) -> Void
+
+    @State private var artists: [BaseItem] = []
+    @State private var query = ""
+
+    private var shown: [BaseItem] {
+        query.isEmpty ? artists : artists.filter { $0.title.localizedCaseInsensitiveContains(query) }
+    }
+
+    var body: some View {
+        NavigationStack {
+            List(shown) { a in
+                Button {
+                    picked(a)
+                    dismiss()
+                } label: {
+                    HStack(spacing: 12) {
+                        ArtworkView(itemId: a.id, size: 120, circle: true).frame(width: 40, height: 40)
+                        Text(a.title).foregroundStyle(theme.text)
+                    }
+                }
+                .listRowBackground(Color.clear)
+            }
+            .listStyle(.plain)
+            .searchable(text: $query, prompt: "Find an artist")
+            .overlay { if artists.isEmpty { ProgressView() } }
+            .navigationTitle("Filter by artist")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Cancel") { dismiss() } } }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationBackground(theme.backgroundColors.first ?? .black)
+        .task { artists = (try? await session.client?.artists()) ?? [] }
     }
 }

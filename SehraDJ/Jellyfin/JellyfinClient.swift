@@ -155,9 +155,13 @@ final class JellyfinClient {
         try await items(["IncludeItemTypes": "Playlist", "SortBy": "SortName", "SortOrder": "Ascending"])
     }
 
-    func songs(limit: Int = 500, startIndex: Int = 0) async throws -> [BaseItem] {
-        try await items(["IncludeItemTypes": "Audio", "SortBy": "SortName", "SortOrder": "Ascending",
-                         "Limit": String(limit), "StartIndex": String(startIndex)])
+    func songs(limit: Int = 500, startIndex: Int = 0, sortBy: String = "SortName", order: String = "Ascending",
+               artistId: String? = nil, favoritesOnly: Bool = false) async throws -> [BaseItem] {
+        var q = ["IncludeItemTypes": "Audio", "SortBy": sortBy, "SortOrder": order,
+                 "Limit": String(limit), "StartIndex": String(startIndex)]
+        if let artistId { q["ArtistIds"] = artistId }
+        if favoritesOnly { q["Filters"] = "IsFavorite" }
+        return try await items(q)
     }
 
     func albumTracks(albumId: String) async throws -> [BaseItem] {
