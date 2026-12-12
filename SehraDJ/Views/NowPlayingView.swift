@@ -29,10 +29,11 @@ struct NowPlayingView: View {
             background.ignoresSafeArea()
             if let t = player.current {
                 content(t)
+                    .frame(maxWidth: 520)
             } else {
                 Text("Nothing playing").foregroundStyle(theme.subtext)
             }
-            VolumeViewHost(controller: volume).frame(width: 1, height: 1).opacity(0.01)
+            VolumeViewHost(controller: volume).frame(width: 120, height: 40).allowsHitTesting(false).offset(y: -2000)
         }
         .foregroundStyle(theme.text)
         .sheet(isPresented: $showQueue) { QueueView() }
@@ -397,42 +398,58 @@ private struct WaveformScrubber: View {
     }
 }
 
-/// Reads and sets the system volume. iOS only lets apps change it through MPVolumeView's slider.
+/// Reads and sets the system volume. iOS only lets apps change it through MPVolumeView's slider,
+/// so we keep one MPVolumeView alive (almost invisible) and drive its slider.
 @MainActor
 final class VolumeController: ObservableObject {
     @Published var value: Float = AVAudioSession.sharedInstance().outputVolume
-    weak var slider: UISlider?
+    let volumeView: MPVolumeView = {
+        let v = MPVolumeView(frame: CGRect(x: 0, y: 0, width: 120, height: 40))
+        v.showsRouteButton = false
+        return v
+    }()
     private var observation: NSKeyValueObservation?
 
     init() {
+        try? AVAudioSession.sharedInstance().setActive(true)
+        value = AVAudioSession.sharedInstance().outputVolume
         observation = AVAudioSession.sharedInstance().observe(\.outputVolume, options: [.new]) { [weak self] _, change in
             guard let v = change.newValue else { return }
             Task { @MainActor in self?.value = v }
         }
     }
 
+    private func findSlider(in view: UIView) -> UISlider? {
+        if let s = view as? UISlider { return s }
+        for sub in view.subviews {
+            if let s = findSlider(in: sub) { return s }
+        }
+        return nil
+    }
+
     func set(_ v: Float) {
         let clamped = min(max(v, 0), 1)
         value = clamped
-        slider?.value = clamped
-        slider?.sendActions(for: .valueChanged)
+        guard let slider = findSlider(in: volumeView) else { return }
+        // Setting it on the next run loop turn is what makes iOS actually apply it.
+        DispatchQueue.main.async {
+            slider.setValue(clamped, animated: false)
+            slider.sendActions(for: .valueChanged)
+            slider.sendActions(for: .touchUpInside)
+        }
     }
 }
 
 private struct VolumeViewHost: UIViewRepresentable {
     let controller: VolumeController
 
-    func makeUIView(context: Context) -> MPVolumeView {
-        let v = MPVolumeView(frame: CGRect(x: -100, y: -100, width: 10, height: 10))
-        DispatchQueue.main.async {
-            controller.slider = v.subviews.compactMap { $0 as? UISlider }.first
-        }
-        return v
+    func makeUIView(context: Context) -> UIView {
+        let container = UIView(frame: CGRect(x: 0, y: 0, width: 120, height: 40))
+        container.isUserInteractionEnabled = false
+        container.alpha = 0.02
+        container.addSubview(controller.volumeView)
+        return container
     }
 
-    func updateUIView(_ uiView: MPVolumeView, context: Context) {
-        if controller.slider == nil {
-            controller.slider = uiView.subviews.compactMap { $0 as? UISlider }.first
-        }
-    }
+    func updateUIView(_ uiView: UIView, context: Context) {}
 }

@@ -42,7 +42,7 @@ struct LibraryView: View {
     private var section: LibrarySection { LibrarySection(rawValue: sectionRaw) ?? .playlists }
     private var albumSort: AlbumSort { AlbumSort(rawValue: albumSortRaw) ?? .name }
 
-    private let grid = [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)]
+    private let grid = [GridItem(.adaptive(minimum: 160, maximum: 210), spacing: 14)]
 
     var body: some View {
         ScrollView {

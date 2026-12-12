@@ -69,6 +69,8 @@ struct CollectionDetailView: View {
                 .padding(.horizontal, 20)
             }
             .padding(.bottom, 20)
+            .frame(maxWidth: 760)
+            .frame(maxWidth: .infinity)
         }
         .screenChrome()
         .navigationBarTitleDisplayMode(.inline)
@@ -111,7 +113,7 @@ struct ArtistDetailView: View {
     @State private var loading = false
     @State private var error: String?
 
-    private let grid = [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)]
+    private let grid = [GridItem(.adaptive(minimum: 160, maximum: 210), spacing: 14)]
 
     var body: some View {
         ScrollView {

@@ -61,6 +61,8 @@ struct LoginView: View {
                     .foregroundStyle(theme.subtext)
             }
             .padding(24)
+            .frame(maxWidth: 480)
+            .frame(maxWidth: .infinity)
             .foregroundStyle(theme.text)
         }
         .themedBackground()

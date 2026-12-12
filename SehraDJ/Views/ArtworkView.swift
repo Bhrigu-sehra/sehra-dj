@@ -38,19 +38,25 @@ struct ArtworkView: View {
     private var url: URL? { session.client?.imageURL(itemId: itemId, size: size) }
 
     var body: some View {
-        ZStack {
-            if let image {
-                Image(uiImage: image)
-                    .resizable()
-                    .scaledToFill()
-            } else {
-                Rectangle().fill(theme.cardStrong)
-                Image(systemName: "music.note")
-                    .font(.system(size: 22, weight: .semibold))
-                    .foregroundStyle(theme.subtext)
+        // Color.clear takes exactly the size it's given; the image fills it and gets cropped to it,
+        // so wide covers (like video thumbnails) never spill out over their neighbours.
+        Color.clear
+            .overlay {
+                if let image {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFill()
+                } else {
+                    ZStack {
+                        theme.cardStrong
+                        Image(systemName: "music.note")
+                            .font(.system(size: 22, weight: .semibold))
+                            .foregroundStyle(theme.subtext)
+                    }
+                }
             }
-        }
-        .clipShape(circle ? AnyShape(Circle()) : AnyShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)))
+            .clipped()
+            .clipShape(circle ? AnyShape(Circle()) : AnyShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)))
         .task(id: url) {
             guard let url else { image = nil; return }
             if let hit = ImageCache.shared.cached(url) { image = hit; return }

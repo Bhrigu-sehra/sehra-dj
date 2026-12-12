@@ -49,6 +49,8 @@ struct MainView: View {
                 }
                 tabBar
             }
+            .frame(maxWidth: 700)
+            .frame(maxWidth: .infinity)
             .background(
                 LinearGradient(colors: [theme.backgroundColors.last!.opacity(0), theme.backgroundColors.last!.opacity(0.95)],
                                startPoint: .top, endPoint: .center)

@@ -19,7 +19,8 @@ struct HomeView: View {
         switch h {
         case 5..<12: return "Good morning"
         case 12..<17: return "Good afternoon"
-        default: return "Good evening"
+        case 17..<24: return "Good evening"
+        default: return "Up late"
         }
     }
 
@@ -104,7 +105,7 @@ struct HomeView: View {
         shuffling = true
         defer { shuffling = false }
         do {
-            let songs = try await c.randomSongs(limit: 300)
+            let songs = try await c.randomSongs(limit: 5000)
             player.playItems(songs)
         } catch {
             player.lastError = friendlyError(error)
