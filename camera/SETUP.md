@@ -184,6 +184,10 @@ The dashboard has a clean view with nothing drawn on it, at `http://<phone-ip>:8
 
 The phone only does work someone needs. With nobody watching, it makes no live pictures at all, and just checks for motion 3 times a second (or once a second when recording is set to *Off* or *Always*). Live pictures start the moment you open the dashboard or a stream, and stop a few seconds after you close it.
 
+Opening the live view in more places costs very little: each picture is made once and sent to every viewer. Two things do add work. The webcam view (`/webcam`) needs a second, clean picture and runs at 25 frames a second, so close it when you're not in a meeting or streaming. And charging makes heat too.
+
+If the phone warms up past 42°C, the live view slows to 8 frames a second, and past 45°C to 3, until it cools down. Recording isn't affected. The dashboard shows a *Warm* or *Hot* tag while this is happening.
+
 ## Watching from outside the house
 
 Install Tailscale on the phone (with the mouse, once) and sign in to your tailnet. The app then also shows a `100.x.x.x` address, and that address works from anywhere your PC or iPhone is on Tailscale.

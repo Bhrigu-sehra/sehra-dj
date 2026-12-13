@@ -510,7 +510,7 @@ async function refresh() {
   if (s.recording) pills.push(['rec', '● Recording']);
   if (s.motionNow) pills.push(['motion', 'Motion']);
   pills.push(['', 'Battery ' + s.battery + '%' + (s.charging ? ' ⚡' : '')]);
-  if (s.temperature >= 42) pills.push(['bad', 'Hot ' + s.temperature + '°C']);
+  if (s.heatLevel > 0) pills.push(['bad', (s.heatLevel > 1 ? 'Hot ' : 'Warm ') + s.temperature + '°C · live view slowed']);
   $('pills').innerHTML = pills.map(([c, t]) => `<span class="pill ${c}">${esc(t)}</span>`).join('');
 
   document.querySelectorAll('#modeSeg button').forEach(b => b.classList.toggle('on', b.dataset.mode === s.recordMode));

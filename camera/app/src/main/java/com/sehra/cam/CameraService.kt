@@ -313,7 +313,12 @@ class CameraService : LifecycleService() {
                 needMotion -> 3
                 else -> 1
             }
-            val minGap = 1000L / fps.coerceAtLeast(1)
+            val capped = when (heatLevel) {
+                2 -> minOf(fps, 3)
+                1 -> minOf(fps, 8)
+                else -> fps
+            }
+            val minGap = 1000L / capped.coerceAtLeast(1)
             if (now - lastFrameAt < minGap - 5) return
             lastFrameAt = now
             if (!watching && !needMotion) return
@@ -371,9 +376,38 @@ class CameraService : LifecycleService() {
 
     // ---------------------------------------------------------------- recording
 
+    /** 0 normal, 1 warm (live view slowed to 8 fps), 2 hot (3 fps). Based on the battery temperature. */
+    @Volatile var heatLevel = 0
+        private set
+    private var lastHeatCheck = 0L
+
+    private fun checkHeat() {
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastHeatCheck < 20_000) return
+        lastHeatCheck = now
+        val b = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) ?: return
+        val t = b.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) / 10.0
+        // Step up at 42 and 45 °C, step back down only once it has cooled a couple of degrees.
+        val level = when {
+            t >= 45 -> 2
+            t >= 42 -> maxOf(1, if (heatLevel == 2 && t >= 43) 2 else 1)
+            t >= 40 && heatLevel >= 1 -> 1
+            else -> 0
+        }
+        if (level != heatLevel) {
+            heatLevel = level
+            log(when (level) {
+                2 -> "Phone is hot (${t}°C): live view slowed to 3 frames a second"
+                1 -> "Phone is warm (${t}°C): live view slowed to 8 frames a second"
+                else -> "Phone has cooled down (${t}°C): live view back to normal"
+            })
+        }
+    }
+
     private val tick = object : Runnable {
         override fun run() {
             try {
+                checkHeat()
                 evaluateRecording()
             } catch (e: Exception) {
                 Log.w(TAG, "tick", e)
@@ -621,6 +655,7 @@ class CameraService : LifecycleService() {
             put("battery", level)
             put("charging", plugged)
             put("temperature", temp)
+            put("heatLevel", heatLevel)
             put("phoneFiles", files.size)
             put("phoneBytes", files.sumOf { it.length() })
             put("freeBytes", stat.availableBytes)
