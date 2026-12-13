@@ -93,11 +93,12 @@ class NasUploader(private val settings: Settings, private val recordingsDir: Fil
     private fun runQueue() {
         if (busy) return
         if (!settings.bool("nasEnabled") || settings.str("nasHost").isBlank() || settings.str("nasShare").isBlank()) return
-        val files = pending()
-        if (files.isEmpty()) return
         busy = true
         try {
             val ctx = context()
+            checkResetFile(ctx)
+            val files = pending()
+            if (files.isEmpty()) return
             for (f in files) {
                 if (f == activeRecording || !f.exists()) continue
                 currentFile = f.name
@@ -122,6 +123,22 @@ class NasUploader(private val settings: Settings, private val recordingsDir: Fil
         } finally {
             currentFile = null
             busy = false
+        }
+    }
+
+    /** Hook so the server can do things on the phone without touching it, by dropping a file in the camera folder. */
+    var onResetLogin: (() -> Unit)? = null
+
+    /** A file named RESET-LOGIN in this camera's folder on the NAS clears the dashboard login. */
+    private fun checkResetFile(ctx: CIFSContext) {
+        try {
+            val f = SmbFile(baseUrl() + "RESET-LOGIN", ctx)
+            if (f.exists()) {
+                f.delete()
+                onResetLogin?.invoke()
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "reset check failed", e)
         }
     }
 

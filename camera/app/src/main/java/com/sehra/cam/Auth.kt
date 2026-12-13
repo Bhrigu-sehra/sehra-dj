@@ -36,6 +36,13 @@ class Auth(context: Context) {
             .apply()
     }
 
+    /** Forgets the login, so the next visit to the dashboard asks to create a new one. */
+    fun reset() {
+        prefs.edit().clear().apply()
+        failures = 0
+        lockedUntil = 0
+    }
+
     fun checkPassword(password: String): Boolean {
         val salt = prefs.getString("salt", null) ?: return false
         val expected = prefs.getString("hash", null) ?: return false

@@ -203,6 +203,7 @@ These need your dashboard login. Either give the app your user name and password
 | --- | --- |
 | Dashboard won't open | Check the phone is on Wi-Fi and the address is right. The address is also in the phone's notification. |
 | "Camera permission not granted" | Plug the mouse in, open Sehra Cam, click button 1. |
+| Forgot the dashboard login | Over SSH, create an empty file named `RESET-LOGIN` in that camera's folder on the server, for example `touch "/srv/cameras/Cameras/Camera 1/RESET-LOGIN"`. Within a minute the phone clears its login, and the next visit to the dashboard asks you to make a new one. |
 | Picture is sideways | *Settings → Camera and picture → Rotate picture*, try 90 or 270. |
 | "The NAS rejected the user name or password" | Set it again on the server: `sudo smbpasswd -a bhrigu`. |
 | "Couldn't reach the NAS" | Check the address, and on the server run `systemctl status smbd` (it should say *active*). |

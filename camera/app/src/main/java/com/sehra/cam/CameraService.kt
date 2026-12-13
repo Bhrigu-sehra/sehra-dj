@@ -137,6 +137,7 @@ class CameraService : LifecycleService() {
         peers = Peers(this)
         recordingsDir = File(getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: filesDir, "recordings").apply { mkdirs() }
         uploader = NasUploader(settings, recordingsDir)
+        uploader.onResetLogin = { auth.reset(); log("Dashboard login cleared from the NAS. Open the dashboard to set a new one.") }
         dashboard = Dashboard(this)
         server = HttpServer(PORT) { req, res -> dashboard.handle(req, res) }
         goForeground()
