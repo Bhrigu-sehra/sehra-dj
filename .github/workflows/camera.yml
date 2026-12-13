@@ -3,7 +3,7 @@ name: Build Sehra Cam (Android)
 on:
   push:
     branches: [main, "claude/**"]
-    paths: ["camera/**", ".github/workflows/camera.yml"]
+    paths: ["camera/**", "!camera/**/*.md", ".github/workflows/camera.yml"]
   workflow_dispatch:
 
 permissions:
