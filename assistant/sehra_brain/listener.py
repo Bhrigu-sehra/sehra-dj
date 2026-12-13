@@ -1,0 +1,267 @@
+"""Turns a continuous mic stream into commands.
+
+States for each connected phone:
+  idle       waiting for "Hey Sehra"
+  listening  recording what you say after the name
+  busy       thinking or speaking; mic audio is ignored so Sehra doesn't hear itself
+
+Wake word engines:
+  whisper       every burst of speech (up to ~2 s) goes through a tiny Whisper model, and Sehra wakes
+                if the name is in the first few words. Works out of the box, costs some CPU when the TV is on.
+  openwakeword  a trained "Hey Sehra" model checks every 80 ms. Very light, needs a model file.
+"""
+from __future__ import annotations
+
+import asyncio
+import collections
+import logging
+import re
+import time
+from typing import Awaitable, Callable
+
+import numpy as np
+import webrtcvad
+
+log = logging.getLogger("sehra.listen")
+
+RATE = 16000
+BYTES_PER_SEC = RATE * 2
+VAD_FRAME = 320 * 2  # 20 ms of 16-bit audio
+
+PREROLL = 0.4          # seconds kept from before speech starts
+WAKE_WINDOW = 2.0      # seconds of speech checked for the name at a time
+END_SILENCE = 0.8      # silence that ends a command
+WAKE_END_SILENCE = 0.35
+MAX_COMMAND = 15.0
+WAIT_FOR_COMMAND = 6.0  # after "Hey Sehra" alone, how long to wait for the command
+
+
+def normalise(text: str) -> list[str]:
+    return re.sub(r"[^a-z0-9' ]+", " ", text.lower()).split()
+
+
+def find_wake(text: str, words: set[str], within: int = 5) -> int | None:
+    """Index of the word after the wake word, or None."""
+    toks = normalise(text)
+    for i, t in enumerate(toks[:within]):
+        if t in words:
+            return i + 1
+    return None
+
+
+def strip_wake(text: str, words: set[str]) -> str:
+    """Drop everything up to and including the wake word ("Hey Sehra, lights on" -> "lights on")."""
+    raw = text.split()
+    for i, w in enumerate(raw[:6]):
+        if re.sub(r"[^a-z0-9']+", "", w.lower()) in words:
+            return " ".join(raw[i + 1:]).strip(" ,.!?")
+    return text.strip()
+
+
+class VoiceSession:
+    def __init__(
+        self,
+        name: str,
+        *,
+        wake_engine: str,
+        wake_words: list[str],
+        vad_level: int,
+        wake_stt,                # Transcriber or None
+        command_stt,             # Transcriber
+        oww=None,                # openwakeword Model or None
+        oww_threshold: float = 0.5,
+        on_event: Callable[[dict], Awaitable[None]],
+        on_command: Callable[["VoiceSession", str], Awaitable[None]],
+        push_to_talk: bool = False,
+    ):
+        self.name = name
+        self.engine = wake_engine
+        self.words = {w.lower() for w in wake_words}
+        self.vad = webrtcvad.Vad(vad_level)
+        self.wake_stt = wake_stt
+        self.command_stt = command_stt
+        self.oww = oww
+        self.oww_threshold = oww_threshold
+        self.on_event = on_event
+        self.on_command = on_command
+        self.push_to_talk = push_to_talk
+
+        self.state = "idle"
+        self.busy_until = 0.0
+        self.preroll: collections.deque[bytes] = collections.deque(maxlen=int(PREROLL / 0.02))
+        self.seg = bytearray()          # current speech segment
+        self.seg_speech = 0.0           # seconds of voiced audio in seg
+        self.silence = 0.0              # trailing silence in seconds
+        self.checked_upto = 0           # bytes of seg already checked for the wake word
+        self.checking = False
+        self.listen_started = 0.0
+        self.heard_speech = False
+        self.vad_rest = b""
+        self.loop = asyncio.get_running_loop()
+
+    # ---------- helpers ----------
+    def _voiced(self, chunk: bytes) -> tuple[int, int]:
+        data = self.vad_rest + chunk
+        n = len(data) // VAD_FRAME
+        voiced = 0
+        for i in range(n):
+            try:
+                if self.vad.is_speech(data[i * VAD_FRAME:(i + 1) * VAD_FRAME], RATE):
+                    voiced += 1
+            except Exception:
+                pass
+        self.vad_rest = data[n * VAD_FRAME:]
+        return voiced, n
+
+    def _reset(self) -> None:
+        self.seg = bytearray()
+        self.seg_speech = 0.0
+        self.silence = 0.0
+        self.checked_upto = 0
+        self.heard_speech = False
+
+    def set_busy(self, seconds: float) -> None:
+        self.state = "busy"
+        self.busy_until = time.time() + seconds
+        self._reset()
+        self.preroll.clear()
+
+    def done_speaking(self) -> None:
+        if self.state == "busy":
+            self.state = "idle"
+            self._reset()
+            self.preroll.clear()
+
+    async def push_to_talk_start(self) -> None:
+        self.preroll.clear()
+        await self.start_listening(keep_audio=False)
+
+    async def start_listening(self, keep_audio: bool) -> None:
+        self.state = "listening"
+        self.listen_started = time.time()
+        if not keep_audio:
+            self._reset()
+        await self.on_event({"type": "wake"})
+
+    # ---------- input ----------
+    async def feed(self, chunk: bytes) -> None:
+        if self.state == "busy":
+            if time.time() > self.busy_until:  # the phone never said "played"
+                self.done_speaking()
+            else:
+                return
+        voiced, n = self._voiced(chunk)
+        dur = len(chunk) / BYTES_PER_SEC
+        is_speech = n > 0 and voiced * 2 >= n
+
+        if self.state == "idle":
+            if self.push_to_talk:
+                return
+            if self.engine == "openwakeword" and self.oww is not None:
+                await self._feed_oww(chunk)
+                return
+            await self._feed_idle_whisper(chunk, dur, is_speech)
+        elif self.state == "listening":
+            await self._feed_listening(chunk, dur, is_speech)
+
+    async def _feed_oww(self, chunk: bytes) -> None:
+        audio = np.frombuffer(chunk, dtype=np.int16)
+        scores = self.oww.predict(audio)
+        if scores and max(scores.values()) >= self.oww_threshold:
+            self.oww.reset()
+            log.info("[%s] wake word (openwakeword)", self.name)
+            await self.start_listening(keep_audio=False)
+
+    async def _feed_idle_whisper(self, chunk: bytes, dur: float, is_speech: bool) -> None:
+        if not self.seg:
+            if is_speech:
+                self.seg = bytearray(b"".join(self.preroll))
+                self.seg += chunk
+                self.seg_speech = dur
+                self.silence = 0.0
+            else:
+                self.preroll.append(chunk)
+            return
+        self.seg += chunk
+        if is_speech:
+            self.seg_speech += dur
+            self.silence = 0.0
+        else:
+            self.silence += dur
+        if len(self.seg) > 30 * BYTES_PER_SEC and not self.checking:  # endless TV chatter: keep the tail only
+            drop = len(self.seg) - BYTES_PER_SEC
+            del self.seg[:drop]
+            self.checked_upto = max(0, self.checked_upto - drop)
+        unchecked = (len(self.seg) - self.checked_upto) / BYTES_PER_SEC
+        ended = self.silence >= WAKE_END_SILENCE
+        if not self.checking and (unchecked >= WAKE_WINDOW or (ended and self.seg_speech >= 0.3)):
+            start = max(0, self.checked_upto - int(0.5 * BYTES_PER_SEC))  # small overlap
+            window = bytes(self.seg[start:])
+            self.checked_upto = len(self.seg)
+            self.checking = True
+            asyncio.create_task(self._check_wake(window))
+        if ended and not self.checking:
+            self._reset()
+            self.preroll.clear()
+
+    async def _check_wake(self, window: bytes) -> None:
+        try:
+            text = await self.loop.run_in_executor(None, self.wake_stt.transcribe, window)
+        except Exception:
+            log.exception("wake check failed")
+            text = ""
+        finally:
+            self.checking = False
+        if self.state != "idle":
+            return
+        if text:
+            log.debug("[%s] heard: %s", self.name, text)
+        if find_wake(text, self.words) is not None:
+            log.info("[%s] wake word in: %r", self.name, text)
+            # Keep the audio: "Hey Sehra, lights on" in one breath is common.
+            await self.start_listening(keep_audio=True)
+            self.heard_speech = True
+        elif self.silence >= WAKE_END_SILENCE:
+            self._reset()
+            self.preroll.clear()
+
+    async def _feed_listening(self, chunk: bytes, dur: float, is_speech: bool) -> None:
+        self.seg += chunk
+        if is_speech:
+            self.heard_speech = True
+            self.silence = 0.0
+        else:
+            self.silence += dur
+        waited = time.time() - self.listen_started
+        if self.push_to_talk:
+            if waited > MAX_COMMAND + 15:
+                await self.finish()
+            return
+        if not self.heard_speech:
+            if waited > WAIT_FOR_COMMAND:
+                log.info("[%s] nothing said after the wake word", self.name)
+                self.state = "idle"
+                self._reset()
+                await self.on_event({"type": "idle"})
+            return
+        if self.silence >= END_SILENCE or waited > MAX_COMMAND:
+            await self.finish()
+
+    async def finish(self) -> None:
+        """End of the command: transcribe it and hand it on."""
+        audio = bytes(self.seg)
+        self.set_busy(120)
+        await self.on_event({"type": "thinking"})
+        text = await self.loop.run_in_executor(None, self.command_stt.transcribe, audio, 2)
+        command = strip_wake(text, self.words)
+        log.info("[%s] heard %r -> command %r", self.name, text, command)
+        if not command or len(normalise(command)) == 0:
+            if find_wake(text, self.words) is not None and not self.push_to_talk:
+                # Only the name was said: listen once more for the actual command.
+                self.state = "idle"
+                await self.start_listening(keep_audio=False)
+                return
+            self.done_speaking()
+            await self.on_event({"type": "idle"})
+            return
+        await self.on_command(self, command)
