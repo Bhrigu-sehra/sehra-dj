@@ -149,56 +149,131 @@ export function FavButton({ item }: { item: BaseItem }) {
   );
 }
 
-export function TrackList({ items, numbered, ranked, showAlbum = true, showArt = true, onPlay }: {
-  items: BaseItem[]; numbered?: boolean; ranked?: boolean; showAlbum?: boolean; showArt?: boolean;
+export function TrackList({ items, numbered, ranked, start = 0, showAlbum = true, showArt = true, onPlay }: {
+  items: BaseItem[]; numbered?: boolean; ranked?: boolean; start?: number; showAlbum?: boolean; showArt?: boolean;
   onPlay: (index: number) => void;
 }) {
   return (
     <div className={`tracklist ${showAlbum ? "with-album" : ""}`}>
       {items.map((s, i) => (
-        <TrackRow key={`${s.Id}-${i}`} item={s} index={i} number={numbered ? s.IndexNumber ?? i + 1 : ranked ? i + 1 : undefined}
+        <TrackRow key={`${s.Id}-${i}`} item={s} index={i} number={numbered ? s.IndexNumber ?? i + 1 : ranked ? start + i + 1 : undefined}
           showArt={showArt} showAlbum={showAlbum} onPlay={() => onPlay(i)} />
       ))}
     </div>
   );
 }
 
+const SWIPE_TRIGGER = 80;
+
 export function TrackRow({ item, number, showArt = true, showAlbum = true, onPlay }: {
   item: BaseItem; index?: number; number?: number; showArt?: boolean; showAlbum?: boolean; onPlay: () => void;
 }) {
-  const { openMenu, open } = useApp();
+  const { openMenu, open, say, setQueueOpen } = useApp();
   const st = usePlayer();
   const isCurrent = st.queue[st.index]?.id === item.Id;
   const d = durationOf(item);
   const artist = firstArtist(item);
+  const rowRef = useRef<HTMLDivElement>(null);
+  const [swipe, setSwipe] = useState(0);
+  const [settling, setSettling] = useState(false);
+  const drag = useRef<{ x: number; y: number; active: boolean; id: number } | null>(null);
+  const swiped = useRef(false);
+  const wheel = useRef<{ dx: number; timer: number | null }>({ dx: 0, timer: null });
+
+  const addToQueue = () => {
+    player.addToQueue(toTrack(item));
+    say("Added to queue", { label: "Open", run: () => setQueueOpen(true) });
+  };
+  const finish = (dx: number) => {
+    if (dx > SWIPE_TRIGGER) addToQueue();
+    setSettling(true);
+    setSwipe(0);
+    setTimeout(() => setSettling(false), 250);
+  };
+
+  // Two-finger swipe right on a trackpad (Mac and Windows precision touchpads).
+  useEffect(() => {
+    const el = rowRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (Math.abs(e.deltaX) <= Math.abs(e.deltaY) * 1.2 && wheel.current.dx === 0) return;
+      e.preventDefault();
+      const w = wheel.current;
+      w.dx = Math.min(140, Math.max(0, w.dx - e.deltaX));
+      setSettling(false);
+      setSwipe(w.dx);
+      if (w.timer) clearTimeout(w.timer);
+      w.timer = window.setTimeout(() => { const dx = w.dx; w.dx = 0; w.timer = null; finish(dx); }, 140);
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [item.Id]);
+
+  // Click and drag right with the mouse, like the swipe on the iPhone.
+  const onPointerDown = (e: React.PointerEvent) => {
+    if (e.button !== 0 || (e.target as HTMLElement).closest("button")) return;
+    drag.current = { x: e.clientX, y: e.clientY, active: false, id: e.pointerId };
+    swiped.current = false;
+  };
+  const onPointerMove = (e: React.PointerEvent) => {
+    const g = drag.current;
+    if (!g) return;
+    const dx = e.clientX - g.x, dy = e.clientY - g.y;
+    if (!g.active) {
+      if (Math.abs(dy) > 10) { drag.current = null; return; }
+      if (dx > 10 && dx > Math.abs(dy) * 1.5) { g.active = true; rowRef.current?.setPointerCapture(g.id); }
+      else return;
+    }
+    swiped.current = true;
+    setSettling(false);
+    setSwipe(Math.min(140, Math.max(0, dx - 10)));
+  };
+  const onPointerUp = () => {
+    const g = drag.current;
+    drag.current = null;
+    if (g?.active) finish(swipe);
+  };
+  const guard = (fn: () => void) => () => { if (swiped.current) { swiped.current = false; return; } fn(); };
 
   return (
-    <div className={`track ${isCurrent ? "current" : ""}`} onDoubleClick={onPlay}
-      onContextMenu={(e) => { e.preventDefault(); openMenu({ item, x: e.clientX, y: e.clientY }); }}>
-      <div className="track-lead">
-        {number !== undefined && <span className="track-num">{isCurrent && st.isPlaying ? <AudioLines size={16} className="eq" /> : number}</span>}
-        {showArt && <Artwork id={imageItemId(item)} size={120} className="track-art" />}
-        <button className="track-play" onClick={onPlay} aria-label={`Play ${title(item)}`}><Play size={16} fill="currentColor" /></button>
+    <div className={`track-wrap ${swipe > 4 ? "swiping" : ""}`}>
+      <div className={`swipe-reveal ${swipe > SWIPE_TRIGGER ? "armed" : ""}`} style={{ opacity: swipe > 4 ? 1 : 0 }}>
+        <ListPlus size={20} /><span>{swipe > SWIPE_TRIGGER ? "Release to add to queue" : "Add to queue"}</span>
       </div>
-      <div className="track-main" onClick={onPlay}>
-        <div className="track-title">{title(item)}</div>
-        <div className="track-artist">
-          {artist ? (
-            <span className="link" onClick={(e) => { e.stopPropagation(); open(artistStub(artist.Id, artist.Name)); }}>{artistLine(item)}</span>
-          ) : artistLine(item)}
+      <div ref={rowRef} className={`track ${isCurrent ? "current" : ""} ${settling ? "settling" : ""}`}
+        style={swipe ? { transform: `translateX(${swipe}px)` } : undefined}
+        onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp}
+        onDoubleClick={guard(onPlay)}
+        onContextMenu={(e) => { e.preventDefault(); openMenu({ item, x: e.clientX, y: e.clientY }); }}>
+        <div className="track-lead">
+          {number !== undefined && <span className="track-num">{isCurrent && st.isPlaying ? <AudioLines size={16} className="eq" /> : number}</span>}
+          {showArt && <Artwork id={imageItemId(item)} size={120} className="track-art" />}
+          <button className="track-play" onClick={onPlay} aria-label={`Play ${title(item)}`}><Play size={16} fill="currentColor" /></button>
         </div>
+        <div className="track-main" onClick={guard(onPlay)} title={d ? `${title(item)} (${formatTime(d)})` : undefined}>
+          <div className="track-title">{title(item)}</div>
+          <div className="track-artist">
+            {artist ? (
+              <span className="link" onClick={(e) => { e.stopPropagation(); if (!swiped.current) open(artistStub(artist.Id, artist.Name)); }}>{artistLine(item)}</span>
+            ) : artistLine(item)}
+          </div>
+        </div>
+        {showAlbum && (
+          <div className="track-album">
+            {item.AlbumId ? <span className="link" onClick={guard(() => open({ Id: item.AlbumId!, Name: item.Album, Type: "MusicAlbum" }))}>{item.Album}</span> : item.Album}
+          </div>
+        )}
+        <FavButton item={item} />
+        <button className="icon-btn queue-add" aria-label={`Add ${title(item)} to queue`} title="Add to queue"
+          onClick={(e) => { e.stopPropagation(); addToQueue(); }}>
+          <ListPlus size={20} />
+        </button>
+        <button className="icon-btn more" aria-label={`More options for ${title(item)}`} title="More"
+          onClick={(e) => { e.stopPropagation(); const r = (e.currentTarget as HTMLElement).getBoundingClientRect(); openMenu({ item, x: r.right, y: r.bottom }); }}>
+          <MoreHorizontal size={20} />
+        </button>
       </div>
-      {showAlbum && (
-        <div className="track-album">
-          {item.AlbumId ? <span className="link" onClick={() => open({ Id: item.AlbumId!, Name: item.Album, Type: "MusicAlbum" })}>{item.Album}</span> : item.Album}
-        </div>
-      )}
-      <FavButton item={item} />
-      <div className="track-dur">{formatTime(d)}</div>
-      <button className="icon-btn more" aria-label={`More options for ${title(item)}`} title="More"
-        onClick={(e) => { e.stopPropagation(); const r = (e.currentTarget as HTMLElement).getBoundingClientRect(); openMenu({ item, x: r.right, y: r.bottom }); }}>
-        <MoreHorizontal size={20} />
-      </button>
     </div>
   );
 }
@@ -337,6 +412,38 @@ export function ToastView() {
     <div className="toast" key={toast.id}>
       {toast.text}
       {toast.action && <button className="toast-action" onClick={toast.action.run}>{toast.action.label}</button>}
+    </div>
+  );
+}
+
+/** How many columns of at least `min` px (with `gap`) fit in the element right now. Updates as the window resizes. */
+export function useColumns(min: number, gap: number) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [cols, setCols] = useState(4);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const measure = () => setCols(Math.max(1, Math.floor((el.clientWidth + gap) / (min + gap))));
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [min, gap]);
+  return { ref, cols };
+}
+
+/** Top artists as cards, filling exactly `rows` rows at the current window width. */
+export function TopArtists({ artists, rows = 2 }: { artists: BaseItem[]; rows?: number }) {
+  const { open } = useApp();
+  const { ref, cols } = useColumns(210, 10);
+  return (
+    <div className="top-artists" ref={ref} style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}>
+      {artists.slice(0, cols * rows).map((a) => (
+        <button key={a.Id} className="top-artist" onClick={() => open(a)}>
+          <Artwork id={a.Id} size={160} round icon={<User size={20} />} />
+          <span>{title(a)}</span>
+        </button>
+      ))}
     </div>
   );
 }

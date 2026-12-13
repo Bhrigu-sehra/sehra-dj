@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
-import { Disc3, Heart, ListMusic, Loader2, Play, Search as SearchIcon, Send, Shuffle, User, X, ArrowUpDown } from "lucide-react";
+import { Disc3, Heart, ListMusic, Loader2, Play, Repeat, Search as SearchIcon, Send, Shuffle, User, X, ArrowUpDown } from "lucide-react";
 import { mergeResults, searchIndex } from "../api/searchIndex";
 import { BaseItem, artistStub, firstArtist, imageItemId, title } from "../api/jellyfin";
 import { player } from "../player/player";
 import { friendlyError, useApp, useLoad, usePlayer } from "../state";
-import { Artwork, Chip, Grid, LoadingOrError, PlayShuffle, SectionHeader, Select, Shelf, TrackList } from "../ui/components";
+import { Artwork, Chip, Grid, LoadingOrError, PlayShuffle, SectionHeader, Select, Shelf, TopArtists, TrackList } from "../ui/components";
+import { SearchHome } from "./SearchHome";
 
 
 // Sort options, same as the iOS app
@@ -54,11 +55,11 @@ export function topArtists(songs: BaseItem[]): BaseItem[] {
     cur.n += Math.max(s.UserData?.PlayCount ?? 1, 1);
     plays.set(a.Id, cur);
   }
-  return [...plays.entries()].sort((a, b) => b[1].n - a[1].n).slice(0, 12).map(([id, v]) => artistStub(id, v.name));
+  return [...plays.entries()].sort((a, b) => b[1].n - a[1].n).slice(0, 40).map(([id, v]) => artistStub(id, v.name));
 }
 
 export function Home() {
-  const { client, say, open, libraryVersion } = useApp();
+  const { client, say, libraryVersion } = useApp();
   const st = usePlayer();
   const [shuffling, setShuffling] = useState(false);
   const { data, loading, error, retry } = useLoad(async () => {
@@ -71,8 +72,20 @@ export function Home() {
     for (const s of played) { if (s.AlbumId && !ids.includes(s.AlbumId)) ids.push(s.AlbumId); if (ids.length >= 15) break; }
     const albums = ids.length ? await c.items({ Ids: ids.join(",") }).catch(() => []) : [];
     const byId = new Map(albums.map((a) => [a.Id, a]));
-    return { added, recent: ids.map((i) => byId.get(i)).filter(Boolean) as BaseItem[], favs, lists, top: topArtists(most) };
-  }, [client, libraryVersion], null as null | { added: BaseItem[]; recent: BaseItem[]; favs: BaseItem[]; lists: BaseItem[]; top: BaseItem[] });
+    return { added, recent: ids.map((i) => byId.get(i)).filter(Boolean) as BaseItem[], favs, lists, top: topArtists(most), most };
+  }, [client, libraryVersion], null as null | { added: BaseItem[]; recent: BaseItem[]; favs: BaseItem[]; lists: BaseItem[]; top: BaseItem[]; most: BaseItem[] });
+  const [busy, setBusy] = useState<string | null>(null);
+
+  /** Runs a quick-start button: fetches its songs, then plays them shuffled. */
+  const quick = async (key: string, load: () => Promise<BaseItem[]>, name: string, emptyMsg: string) => {
+    if (!client || busy) return;
+    setBusy(key);
+    try {
+      const songs = await load();
+      if (!songs.length) say(emptyMsg); else player.playItems(songs, 0, true, name);
+    } catch (e) { say(friendlyError(e)); }
+    finally { setBusy(null); }
+  };
 
   const shuffleAll = async () => {
     if (!client || shuffling) return;
@@ -99,19 +112,22 @@ export function Home() {
           <span className="quick-title">Continue</span>
           <span className="quick-sub">{st.savedTitle ?? "Nothing yet"}</span>
         </button>
+        <button className="quick-card" onClick={() => quick("favs", () => client!.favorites("Audio", 1000), "Your favourites", "No favourite songs yet. Tap + on a song to add one.")}>
+          {busy === "favs" ? <Loader2 className="spin" size={26} /> : <Heart size={26} fill="currentColor" />}
+          <span className="quick-title">Favourites</span>
+          <span className="quick-sub">Your liked songs, shuffled</span>
+        </button>
+        <button className="quick-card" onClick={() => quick("repeat", async () => (data?.most.length ? data.most.slice(0, 100) : client!.mostPlayedSongs(100)), "On repeat", "Play a few songs first and this fills up.")}>
+          {busy === "repeat" ? <Loader2 className="spin" size={26} /> : <Repeat size={26} />}
+          <span className="quick-title">On repeat</span>
+          <span className="quick-sub">Your 100 most played</span>
+        </button>
       </div>
       <LoadingOrError loading={loading && !data} error={error} retry={retry} />
       {data && data.top.length > 0 && (
         <section>
           <SectionHeader title="Your top artists" />
-          <div className="top-artists">
-            {data.top.slice(0, 8).map((a) => (
-              <button key={a.Id} className="top-artist" onClick={() => open(a)}>
-                <Artwork id={a.Id} size={160} round icon={<User size={20} />} />
-                <span>{title(a)}</span>
-              </button>
-            ))}
-          </div>
+          <TopArtists artists={data.top} />
         </section>
       )}
       {data && <>
@@ -154,6 +170,7 @@ export function Search({ q }: { q?: string }) {
         <input autoFocus placeholder="Songs, artists, albums, playlists" value={term} onChange={(e) => setTerm(e.target.value)} />
         {term && <button className="icon-btn" onClick={() => setTerm("")} aria-label="Clear"><X size={18} /></button>}
       </div>
+      {!debounced && <SearchHome />}
       {debounced && <LoadingOrError loading={loading && !data.length} error={error} retry={retry} />}
       {nothing && (
         <div className="request-card">
