@@ -200,14 +200,14 @@ What you get:
 
 | Send on WhatsApp | What happens |
 | --- | --- |
-| `status` | Battery, temperature, on or off, recording, last motion |
+| `cam status` | Battery, temperature, on or off, recording, last motion |
 | `cam off` / `cam on` | Stops or starts the camera |
-| `secure on` / `secure off` | Intruder alerts with a picture on every motion (at most one a minute by default) |
-| `snap` | Sends a picture right now |
-| `zoom 3` / `zoom out` | Zooms the camera in 3× (any number up to what the camera allows) and sends a picture, or goes back to the full view |
-| `help` | The list of commands |
+| `cam secure on` / `cam secure off` | Intruder alerts with a picture on every motion (at most one a minute by default) |
+| `cam snap` | Sends a picture right now |
+| `cam zoom 3` / `cam zoom out` | Zooms the camera in 3× (any number up to what the camera allows) and sends a picture, or goes back to the full view |
+| `cam` | The list of commands |
 
-With more cameras, add the number: `snap 2`, `cam off 1`. Without a number, it goes to every camera.
+Every command starts with `cam`, so normal chats are left alone. With more cameras, add the number: `cam snap 2`, `cam off 1`. Without a number, it goes to every camera.
 
 **1. Get the camera's API key.** In the dashboard, *Settings → WhatsApp and automations*. Copy the API key.
 
