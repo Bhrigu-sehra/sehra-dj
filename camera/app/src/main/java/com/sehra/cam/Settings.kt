@@ -26,6 +26,7 @@ class Settings(context: Context) {
             Field.Num("jpegQuality", 70, 30, 95),
             Field.Str("recordMode", "motion"),         // off | continuous | motion
             Field.Str("videoQuality", "FHD"),          // SD | HD | FHD
+            Field.Num("videoBitrateMbps", 4, 1, 20),   // lower = smaller files
             Field.Bool("recordAudio", true),
             Field.Num("segmentMinutes", 5, 1, 60),
             Field.Num("motionSensitivity", 5, 1, 10),

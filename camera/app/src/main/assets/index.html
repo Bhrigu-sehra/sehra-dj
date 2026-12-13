@@ -172,6 +172,8 @@
       <div class="form">
         <label>Recording quality</label>
         <select data-k="videoQuality"><option value="SD">SD (480p, smallest)</option><option value="HD">HD (720p)</option><option value="FHD">Full HD (1080p)</option></select>
+        <label>Recording bitrate (Mbps)<small>4 is about 30 MB a minute. Lower means smaller files, higher means sharper video.</small></label>
+        <input data-k="videoBitrateMbps" type="number" min="1" max="20">
         <label>Record sound</label>
         <input type="checkbox" data-k="recordAudio">
         <label>Clip length (minutes)<small>Recordings are split into clips this long</small></label>

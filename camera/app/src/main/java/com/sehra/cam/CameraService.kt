@@ -249,6 +249,7 @@ class CameraService : LifecycleService() {
                 }
                 val recorder = Recorder.Builder()
                     .setQualitySelector(QualitySelector.from(quality, FallbackStrategy.lowerQualityOrHigherThan(Quality.SD)))
+                    .setTargetVideoEncodingBitRate(settings.num("videoBitrateMbps") * 1_000_000)
                     .build()
                 val vc = VideoCapture.Builder(recorder).setTargetRotation(rot).build()
 
@@ -426,7 +427,7 @@ class CameraService : LifecycleService() {
     }
 
     fun settingsChanged(keys: Set<String>) {
-        val rebind = setOf("lens", "rotation", "streamWidth", "videoQuality")
+        val rebind = setOf("lens", "rotation", "streamWidth", "videoQuality", "videoBitrateMbps")
         if (keys.any { it in rebind }) main.post { bindCamera() }
         if (keys.any { it.startsWith("nas") }) uploader.kick()
         if ("recordAudio" in keys || "segmentMinutes" in keys) main.post { stopSegment() }
