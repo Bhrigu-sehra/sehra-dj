@@ -77,6 +77,8 @@ class CameraService : LifecycleService() {
 
     lateinit var settings: Settings
         private set
+    lateinit var auth: Auth
+        private set
     private val main = Handler(Looper.getMainLooper())
     private val analysisExec = Executors.newSingleThreadExecutor()
     private lateinit var server: HttpServer
@@ -123,6 +125,7 @@ class CameraService : LifecycleService() {
         super.onCreate()
         instance = this
         settings = Settings(this)
+        auth = Auth(this)
         recordingsDir = File(getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: filesDir, "recordings").apply { mkdirs() }
         uploader = NasUploader(settings, recordingsDir)
         dashboard = Dashboard(this)
@@ -451,6 +454,7 @@ class CameraService : LifecycleService() {
         return JSONObject().apply {
             put("version", BuildConfigHelper.versionName(this@CameraService))
             put("cameraOn", camera != null)
+            put("cameraName", settings.str("cameraName"))
             put("paused", paused)
             put("error", cameraError ?: JSONObject.NULL)
             put("lens", settings.str("lens"))

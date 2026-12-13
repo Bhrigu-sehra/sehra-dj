@@ -1,6 +1,5 @@
 package com.sehra.cam
 
-import android.util.Base64
 import android.util.Log
 import java.io.BufferedInputStream
 import java.io.File
@@ -93,7 +92,8 @@ class HttpServer(private val port: Int, private val handler: (Request, Response)
 
         private fun reason(code: Int) = when (code) {
             200 -> "OK"; 206 -> "Partial Content"; 204 -> "No Content"; 400 -> "Bad Request"
-            401 -> "Unauthorized"; 404 -> "Not Found"; 500 -> "Internal Server Error"; else -> "OK"
+            401 -> "Unauthorized"; 403 -> "Forbidden"; 404 -> "Not Found"; 429 -> "Too Many Requests"
+            500 -> "Internal Server Error"; 503 -> "Service Unavailable"; else -> "OK"
         }
     }
 
@@ -188,20 +188,6 @@ class HttpServer(private val port: Int, private val handler: (Request, Response)
             val i = it.indexOf('=')
             if (i < 0) URLDecoder.decode(it, "UTF-8") to ""
             else URLDecoder.decode(it.substring(0, i), "UTF-8") to URLDecoder.decode(it.substring(i + 1), "UTF-8")
-        }
-
-        /** Checks HTTP Basic auth (any user name, the dashboard password) or ?key=password. */
-        fun authorized(req: Request, password: String): Boolean {
-            if (password.isEmpty()) return true
-            if (req.query["key"] == password) return true
-            val h = req.headers["authorization"] ?: return false
-            if (!h.startsWith("Basic ", ignoreCase = true)) return false
-            return try {
-                val decoded = String(Base64.decode(h.substring(6).trim(), Base64.DEFAULT))
-                decoded.substringAfter(':') == password
-            } catch (_: Exception) {
-                false
-            }
         }
     }
 }

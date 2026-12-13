@@ -41,7 +41,6 @@ class Settings(context: Context) {
             Field.Str("nasDomain", ""),
             Field.Bool("keepAfterUpload", false),
             Field.Num("phoneStorageGb", 4, 1, 64),
-            Field.Str("webPassword", "", secret = true),
             Field.Bool("autoStart", true),
         )
         private val byKey = FIELDS.associateBy { it.key }

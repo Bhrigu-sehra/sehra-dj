@@ -85,7 +85,7 @@ Tip: in your router's settings, give the phone a fixed (reserved) IP address so 
 
 ## Part 3: connect them (on the PC)
 
-1. On your PC open the address from step 4, for example `http://192.168.29.57:8080`. You'll see the live view.
+1. On your PC open the address from step 4, for example `http://192.168.29.84:8080`. The first time, it asks you to create a user name and password for the dashboard. After that it shows a sign-in screen to anyone who opens it, so others on your Wi-Fi can't watch.
 2. Open **Settings → Save recordings to the NAS** and fill in:
    - Save to the NAS: ticked
    - NAS address: `192.168.29.105`
@@ -116,6 +116,48 @@ docker ps --format '{{.Names}}  {{.Image}}' | grep -i jellyfin
 
 Then in Jellyfin: *Dashboard → Libraries → Add Media Library*, type **Home Videos and Photos**, add that folder, save.
 
+## Part 5 (recommended): never touch the phone again
+
+Plug the phone into the server's USB port instead of a wall charger. It charges from there, and the server can install updates, grant permissions, restart the app and even take a screenshot of the phone screen, all over the cable. You use the mouse one last time to switch this on.
+
+**On the phone, with the mouse (last time):**
+
+1. *Settings → About phone*, then click *MIUI version* 7 times until it says you're a developer.
+2. *Settings → Additional settings → Developer options*, then turn on **USB debugging** and **Install via USB**. MIUI may ask you to sign in to a Mi account for the second one.
+3. Plug the phone into the server with its USB cable. Unplug the mouse after the next step.
+
+**On the server, over SSH:**
+
+```bash
+sudo apt install -y adb
+sudo curl -fsSL -o /usr/local/bin/sehracam-phone.sh https://raw.githubusercontent.com/bhrigu-sehra/sehra-dj/claude/project-thread-tkcxx3/camera/tools/sehracam-phone.sh
+sudo chmod +x /usr/local/bin/sehracam-phone.sh
+sehracam-phone.sh status
+```
+
+The phone now asks *Allow USB debugging?*. Tick **Always allow from this computer** and click **OK**. That's the last click. Run `sehracam-phone.sh status` again, and it should show the phone and the app version. Then:
+
+```bash
+sehracam-phone.sh setup
+```
+
+That grants the camera, microphone, autostart, "display over other apps" and battery permissions, and starts the camera.
+
+**Automatic updates every night at 4:30 AM:** run `crontab -e` and add
+
+```
+30 4 * * * /usr/local/bin/sehracam-phone.sh update >> $HOME/sehracam-update.log 2>&1
+```
+
+Other handy commands:
+
+| Command | What it does |
+| --- | --- |
+| `sehracam-phone.sh update` | Installs the newest Sehra Cam now, if there is one |
+| `sehracam-phone.sh restart` | Restarts the camera app |
+| `sehracam-phone.sh screenshot` | Saves what the phone screen shows to `~/sehracam-screen.png` |
+| `sehracam-phone.sh status` | Shows the phone, app version, battery and Wi-Fi address |
+
 ## Keeping the server from filling up
 
 Over SSH, this deletes clips older than 14 days:
@@ -132,7 +174,7 @@ To do it every night at 3 AM, run `sudo crontab -e` and add:
 
 ## Watching from outside the house
 
-Install Tailscale on the phone (with the mouse, once) and sign in to your tailnet. The app then also shows a `100.x.x.x` address, and that address works from anywhere your PC or iPhone is on Tailscale. Setting a dashboard password under *Settings → Security* is a good idea then.
+Install Tailscale on the phone (with the mouse, once) and sign in to your tailnet. The app then also shows a `100.x.x.x` address, and that address works from anywhere your PC or iPhone is on Tailscale.
 
 ## Using the camera in other apps
 
@@ -140,6 +182,8 @@ The live video is a standard MJPEG stream, so VLC, Home Assistant, go2rtc or Fri
 
 - Live video: `http://<phone-ip>:8080/stream.mjpeg`
 - One picture: `http://<phone-ip>:8080/snapshot.jpg`
+
+These need your dashboard login. Either give the app your user name and password, or add `?key=yourpassword` to the end of the link.
 
 ## If something's off
 

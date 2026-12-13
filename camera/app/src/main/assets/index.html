@@ -2,92 +2,194 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0f1a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Sehra Cam">
 <title>Sehra Cam</title>
 <style>
   :root {
     --bg: #0b0f1a; --panel: #141a2a; --panel2: #1b2338; --line: #26304a;
     --text: #e8ecf6; --muted: #8e99b5; --accent: #4f7cff; --teal: #19b3a6;
     --red: #ff4d5e; --amber: #ffb547; --green: #2ecc8f;
+    --safe-l: env(safe-area-inset-left, 0px); --safe-r: env(safe-area-inset-right, 0px);
   }
-  * { box-sizing: border-box; }
-  body { margin: 0; font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); }
-  header { display: flex; align-items: center; gap: 14px; padding: 14px 22px; border-bottom: 1px solid var(--line);
-    background: linear-gradient(90deg, #2a1650 0%, #182a6b 55%, #0f4f5a 100%); }
-  header h1 { font-size: 19px; margin: 0; font-weight: 650; letter-spacing: .2px; }
-  header .sub { color: #c9d2ee; font-size: 13px; }
-  .pills { margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html { -webkit-text-size-adjust: 100%; }
+  body { margin: 0; font: 15px/1.45 -apple-system, system-ui, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); min-height: 100vh; }
+  [hidden] { display: none !important; }
+
+  /* ---------- login ---------- */
+  .auth { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 24px;
+    background: radial-gradient(1200px 600px at 10% -10%, #2a1650 0%, transparent 60%), radial-gradient(900px 500px at 110% 110%, #0f4f5a 0%, transparent 60%), var(--bg); }
+  .auth form { width: 100%; max-width: 380px; background: var(--panel); border: 1px solid var(--line); border-radius: 18px; padding: 28px 24px; }
+  .auth .logo { width: 52px; height: 52px; border-radius: 14px; display: grid; place-items: center; margin-bottom: 16px;
+    background: linear-gradient(135deg, #5b2a86, #2f4fd8 55%, #139a9a); }
+  .auth h1 { margin: 0 0 6px; font-size: 22px; }
+  .auth p { margin: 0 0 20px; color: var(--muted); }
+  .auth label { display: block; font-size: 13px; color: #c9d2ee; margin: 14px 0 6px; }
+  .auth input { width: 100%; max-width: none; }
+  .auth button { width: 100%; margin-top: 22px; padding: 13px; font-size: 16px; }
+  .auth .err { color: #ff8a96; min-height: 20px; margin-top: 12px; font-size: 14px; }
+
+  /* ---------- top bar ---------- */
+  header { display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+    padding: calc(12px + env(safe-area-inset-top, 0px)) calc(18px + var(--safe-r)) 12px calc(18px + var(--safe-l));
+    border-bottom: 1px solid var(--line); background: linear-gradient(90deg, #2a1650 0%, #182a6b 55%, #0f4f5a 100%); }
+  header h1 { font-size: 18px; margin: 0; font-weight: 650; }
+  header .sub { color: #c9d2ee; font-size: 12.5px; }
+  .pills { display: flex; gap: 6px; flex-wrap: wrap; margin-left: auto; }
   .pill { padding: 4px 10px; border-radius: 99px; background: rgba(0,0,0,.28); font-size: 12.5px; white-space: nowrap; }
   .pill.rec { background: var(--red); color: #fff; }
   .pill.motion { background: var(--amber); color: #2a1a00; }
-  .pill.bad { background: #5a1f2a; color: #ffd6dc; }
-  main { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 18px; padding: 18px 22px; max-width: 1500px; margin: 0 auto; }
-  @media (max-width: 980px) { main { grid-template-columns: 1fr; } }
+  .pill.bad { background: #5a1f2a; color: #ffd6dc; white-space: normal; }
+  .iconbtn { background: rgba(0,0,0,.25); border: 1px solid rgba(255,255,255,.15); padding: 6px 12px; border-radius: 99px; font-size: 13px; }
+
+  /* ---------- layout ---------- */
+  main { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 18px; max-width: 1500px; margin: 0 auto;
+    padding: 18px calc(18px + var(--safe-r)) calc(24px + env(safe-area-inset-bottom, 0px)) calc(18px + var(--safe-l)); }
   .card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 16px; }
-  .card h2 { font-size: 14px; text-transform: uppercase; letter-spacing: .8px; color: var(--muted); margin: 0 0 12px; font-weight: 600; }
-  .viewer { position: relative; background: #000; border-radius: 14px; overflow: hidden; aspect-ratio: 16/9; display: flex; align-items: center; justify-content: center; }
+  .card h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .8px; color: var(--muted); margin: 0 0 12px; font-weight: 600; }
+  .side { display: flex; flex-direction: column; gap: 18px; }
+  .wide { grid-column: 1 / -1; }
+
+  .viewer { position: relative; background: #000; border-radius: 14px; overflow: hidden; aspect-ratio: 16 / 9; display: flex; align-items: center; justify-content: center; }
   .viewer img { width: 100%; height: 100%; object-fit: contain; display: block; }
-  .viewer .msg { position: absolute; color: var(--muted); text-align: center; padding: 20px; }
-  .btns { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-  button, .btn { font: inherit; border: 1px solid var(--line); background: var(--panel2); color: var(--text); border-radius: 10px;
-    padding: 11px 12px; cursor: pointer; text-align: center; text-decoration: none; transition: background .15s, border-color .15s; }
+  .viewer .msg { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--muted); text-align: center; padding: 20px; }
+  .viewer.fs { position: fixed; inset: 0; z-index: 50; border-radius: 0; aspect-ratio: auto; }
+  .viewer .close { position: absolute; top: calc(10px + env(safe-area-inset-top, 0px)); right: 10px; display: none; }
+  .viewer.fs .close { display: block; }
+
+  .controls { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
+  button, .btn { font: inherit; border: 1px solid var(--line); background: var(--panel2); color: var(--text); border-radius: 12px;
+    padding: 11px 12px; cursor: pointer; text-align: center; text-decoration: none; transition: background .15s, border-color .15s; -webkit-appearance: none; appearance: none; }
   button:hover, .btn:hover { border-color: var(--accent); }
+  button:disabled { opacity: .45; cursor: default; }
   button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
   button.danger { background: #3a1820; border-color: #6a2734; }
   button.on { background: #233a7a; border-color: var(--accent); }
-  .seg { display: grid; grid-template-columns: repeat(3, 1fr); background: var(--panel2); border: 1px solid var(--line); border-radius: 10px; padding: 3px; gap: 3px; }
-  .seg button { border: 0; background: transparent; padding: 8px; }
+  .controls button, .controls .btn { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 12px 6px; font-size: 13.5px; line-height: 1.2; }
+  .controls .ic { font-size: 20px; line-height: 1; }
+
+  .seg { display: grid; grid-template-columns: repeat(3, 1fr); background: var(--panel2); border: 1px solid var(--line); border-radius: 12px; padding: 3px; gap: 3px; }
+  .seg button { border: 0; background: transparent; padding: 10px 4px; border-radius: 9px; }
   .seg button.on { background: var(--accent); color: #fff; }
-  .side { display: flex; flex-direction: column; gap: 18px; }
-  .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 14px; font-size: 13.5px; }
+  .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 14px; font-size: 14px; }
   .stats div span { display: block; color: var(--muted); font-size: 12px; }
   .full { grid-column: 1 / -1; }
-  .log { font: 12.5px/1.6 ui-monospace, SFMono-Regular, Consolas, monospace; color: #b9c3dd; max-height: 220px; overflow: auto; white-space: pre-wrap; }
-  table { width: 100%; border-collapse: collapse; font-size: 14px; }
-  td { padding: 8px 6px; border-top: 1px solid var(--line); }
-  td.r { text-align: right; white-space: nowrap; }
-  td a { color: #9fb6ff; margin-left: 10px; text-decoration: none; }
-  .wide { grid-column: 1 / -1; }
-  details { border-top: 1px solid var(--line); padding: 10px 0; }
-  details:first-of-type { border-top: 0; }
-  summary { cursor: pointer; font-weight: 600; padding: 4px 0; }
-  .form { display: grid; grid-template-columns: 220px 1fr; gap: 10px 16px; align-items: center; padding: 10px 0 4px; }
-  @media (max-width: 700px) { .form { grid-template-columns: 1fr; } }
-  .form label { color: #c9d2ee; }
-  .form small { display: block; color: var(--muted); font-size: 12px; }
-  input, select { font: inherit; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; width: 100%; max-width: 420px; }
-  input[type=checkbox] { width: auto; transform: scale(1.3); }
-  .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-top: 12px; }
-  .note { color: var(--muted); font-size: 13px; }
-  code { background: var(--bg); border: 1px solid var(--line); padding: 2px 6px; border-radius: 6px; font-size: 13px; }
-  .toast { position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%); background: #22305a; border: 1px solid var(--accent);
-    padding: 10px 18px; border-radius: 10px; opacity: 0; transition: opacity .25s; pointer-events: none; max-width: 90vw; }
-  .toast.show { opacity: 1; }
+  .log { font: 12.5px/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: #b9c3dd; max-height: 220px; overflow: auto; white-space: pre-wrap; word-break: break-word; }
   .meter { height: 6px; background: var(--bg); border-radius: 4px; overflow: hidden; margin-top: 6px; }
   .meter i { display: block; height: 100%; background: var(--amber); width: 0; transition: width .3s; }
+  .note { color: var(--muted); font-size: 13px; }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-top: 12px; }
+
+  .files { display: flex; flex-direction: column; }
+  .file { display: flex; align-items: center; gap: 10px; padding: 10px 2px; border-top: 1px solid var(--line); }
+  .file .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .file .meta { color: var(--muted); font-size: 13px; white-space: nowrap; }
+  .file a { color: #9fb6ff; text-decoration: none; white-space: nowrap; }
+
+  details { border-top: 1px solid var(--line); padding: 10px 0; }
+  details:first-of-type { border-top: 0; }
+  summary { cursor: pointer; font-weight: 600; padding: 6px 0; list-style-position: inside; }
+  .form { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 12px 16px; align-items: center; padding: 10px 0 4px; }
+  .form label { color: #c9d2ee; }
+  .form small { display: block; color: var(--muted); font-size: 12px; }
+  /* 16px stops iPhone Safari from zooming in when a field is tapped */
+  input, select { font: inherit; font-size: 16px; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; width: 100%; max-width: 420px; -webkit-appearance: none; appearance: none; }
+  select { background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+    background-position: calc(100% - 18px) 55%, calc(100% - 13px) 55%; background-size: 5px 5px; background-repeat: no-repeat; padding-right: 32px; }
+  input[type=checkbox] { -webkit-appearance: none; appearance: none; width: 50px; height: 30px; border-radius: 99px; background: var(--line); position: relative; cursor: pointer; padding: 0; border: 0; transition: background .2s; }
+  input[type=checkbox]::after { content: ""; position: absolute; top: 3px; left: 3px; width: 24px; height: 24px; border-radius: 50%; background: #fff; transition: transform .2s; }
+  input[type=checkbox]:checked { background: var(--green); }
+  input[type=checkbox]:checked::after { transform: translateX(20px); }
+  code { background: var(--bg); border: 1px solid var(--line); padding: 2px 6px; border-radius: 6px; font-size: 13px; word-break: break-all; }
+  .toast { position: fixed; bottom: calc(22px + env(safe-area-inset-bottom, 0px)); left: 50%; transform: translateX(-50%); background: #22305a; border: 1px solid var(--accent);
+    padding: 10px 18px; border-radius: 12px; opacity: 0; transition: opacity .25s; pointer-events: none; max-width: 90vw; z-index: 60; text-align: center; }
+  .toast.show { opacity: 1; }
+
+  /* ---------- phones ---------- */
+  @media (max-width: 980px) { main { grid-template-columns: 1fr; } }
+  @media (max-width: 640px) {
+    header { padding-left: calc(14px + var(--safe-l)); padding-right: calc(14px + var(--safe-r)); }
+    header .titles { flex: 1; min-width: 0; }
+    .pills { margin-left: 0; width: 100%; order: 3; }
+    main { padding: 0 0 calc(24px + env(safe-area-inset-bottom, 0px)); gap: 14px; }
+    main > section:first-child { padding: 0; }
+    .viewer { border-radius: 0; }
+    .controls { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; padding: 0 10px; margin-top: 10px; }
+    .controls button, .controls .btn { padding: 10px 2px; font-size: 11.5px; border-radius: 12px; }
+    .side, .wide { padding: 0 12px; }
+    .side { gap: 14px; }
+    .card { padding: 14px; }
+    .form { grid-template-columns: 1fr; gap: 6px; }
+    .form label { margin-top: 10px; }
+    input, select { max-width: none; }
+    .row button { flex: 1 1 100%; }
+    .file { flex-wrap: wrap; }
+    .file .name { flex-basis: 100%; white-space: normal; word-break: break-all; }
+  }
 </style>
 </head>
 <body>
+
+<!-- First visit: create the login -->
+<div class="auth" id="setupView" hidden>
+  <form onsubmit="doSetup(event)">
+    <div class="logo"><svg width="26" height="26" viewBox="0 0 24 24" fill="#fff"><path d="M17 10.5V7c0-.55-.45-1-1-1H4c-.55 0-1 .45-1 1v10c0 .55.45 1 1 1h12c.55 0 1-.45 1-1v-3.5l4 4v-11l-4 4z"/></svg></div>
+    <h1>Set up your login</h1>
+    <p>Pick the user name and password you'll use to open this camera from now on. Only you will be able to see it.</p>
+    <label for="su">User name</label>
+    <input id="su" autocomplete="username" autocapitalize="none" autocorrect="off" required>
+    <label for="sp">Password (at least 6 characters)</label>
+    <input id="sp" type="password" autocomplete="new-password" required>
+    <label for="sp2">Type the password again</label>
+    <input id="sp2" type="password" autocomplete="new-password" required>
+    <button class="primary" type="submit">Create login</button>
+    <div class="err" id="setupErr"></div>
+  </form>
+</div>
+
+<!-- Login -->
+<div class="auth" id="loginView" hidden>
+  <form onsubmit="doLogin(event)">
+    <div class="logo"><svg width="26" height="26" viewBox="0 0 24 24" fill="#fff"><path d="M17 10.5V7c0-.55-.45-1-1-1H4c-.55 0-1 .45-1 1v10c0 .55.45 1 1 1h12c.55 0 1-.45 1-1v-3.5l4 4v-11l-4 4z"/></svg></div>
+    <h1>Sehra Cam</h1>
+    <p>Sign in to see the camera.</p>
+    <label for="lu">User name</label>
+    <input id="lu" autocomplete="username" autocapitalize="none" autocorrect="off" required>
+    <label for="lp">Password</label>
+    <input id="lp" type="password" autocomplete="current-password" required>
+    <button class="primary" type="submit">Sign in</button>
+    <div class="err" id="loginErr"></div>
+  </form>
+</div>
+
+<!-- Dashboard -->
+<div id="appView" hidden>
 <header>
-  <div>
+  <div class="titles">
     <h1 id="title">Sehra Cam</h1>
     <div class="sub" id="subtitle">Connecting…</div>
   </div>
+  <button class="iconbtn" onclick="logout()">Sign out</button>
   <div class="pills" id="pills"></div>
 </header>
 
 <main>
   <section>
     <div class="viewer" id="viewer">
-      <img id="live" alt="Live camera">
+      <img id="live" alt="">
       <div class="msg" id="viewmsg">Starting the live view…</div>
+      <button class="close iconbtn" onclick="fullscreen(false)">Close</button>
     </div>
-    <div class="row">
-      <button class="primary" onclick="act('switch')">⟲ Switch front / back</button>
-      <button id="torchBtn" onclick="toggleTorch()">Light</button>
-      <button id="pauseBtn" onclick="togglePause()">Pause camera</button>
-      <a class="btn" href="/snapshot.jpg?download=1">Save snapshot</a>
-      <button onclick="fullscreen()">Full screen</button>
+    <div class="controls">
+      <button class="primary" onclick="act('switch')"><span class="ic">⟲</span>Switch</button>
+      <button id="torchBtn" onclick="toggleTorch()"><span class="ic">☀︎</span><span>Light</span></button>
+      <button id="pauseBtn" onclick="togglePause()"><span class="ic">⏸</span><span>Pause</span></button>
+      <a class="btn" href="/snapshot.jpg?download=1" target="_blank"><span class="ic">◉</span>Snapshot</a>
+      <button onclick="fullscreen(true)"><span class="ic">⤢</span>Full screen</button>
     </div>
   </section>
 
@@ -102,7 +204,7 @@
       <div class="row">
         <button id="recBtn" style="flex:1" onclick="toggleRecord()">● Record 5 minutes now</button>
       </div>
-      <div class="note" style="margin-top:10px">Motion level <span id="motionVal">0%</span></div>
+      <div class="note" style="margin-top:10px" id="motionVal">Motion</div>
       <div class="meter"><i id="motionBar"></i></div>
     </div>
 
@@ -117,120 +219,217 @@
     </div>
   </aside>
 
-  <section class="card wide">
-    <h2>Recordings still on the phone</h2>
-    <div class="note" id="recNote"></div>
-    <table id="recTable"></table>
+  <section class="wide">
+    <div class="card">
+      <h2>Recordings still on the phone</h2>
+      <div class="note" id="recNote"></div>
+      <div class="files" id="recList"></div>
+    </div>
   </section>
 
-  <section class="card wide">
-    <h2>Settings</h2>
-    <details open>
-      <summary>Save recordings to the NAS</summary>
-      <div class="form">
-        <label>Save to the NAS<small>Copies each clip to a shared folder, then frees up the phone.</small></label>
-        <input type="checkbox" data-k="nasEnabled">
-        <label>NAS address<small>Like 192.168.29.105, or its Tailscale name</small></label>
-        <input data-k="nasHost" placeholder="192.168.29.105">
-        <label>Shared folder name<small>The name of the share, like "media" or "cameras"</small></label>
-        <input data-k="nasShare" placeholder="media">
-        <label>Folder inside it</label>
-        <input data-k="nasFolder" placeholder="Cameras">
-        <label>NAS user name<small>Leave empty for guest access</small></label>
-        <input data-k="nasUser" autocomplete="off">
-        <label>NAS password</label>
-        <input data-k="nasPassword" type="password" autocomplete="new-password">
-        <label>Keep a copy on the phone<small>Usually off, so the phone never fills up</small></label>
-        <input type="checkbox" data-k="keepAfterUpload">
-      </div>
-      <div class="row">
-        <button class="primary" onclick="save()">Save</button>
-        <button onclick="testNas()">Test NAS connection</button>
-        <button onclick="act('uploadnow').then(()=>toast('Uploading waiting clips'))">Upload waiting clips now</button>
-      </div>
-    </details>
-    <details>
-      <summary>Camera and picture</summary>
-      <div class="form">
-        <label>Camera name<small>Shown on the video and used for the NAS folder</small></label>
-        <input data-k="cameraName">
-        <label>Rotate picture<small>Try these if the picture is sideways or upside down</small></label>
-        <select data-k="rotation"><option value="0">0°</option><option value="90">90°</option><option value="180">180°</option><option value="270">270°</option></select>
-        <label>Live view size</label>
-        <select data-k="streamWidth"><option value="640">Small (640 wide)</option><option value="1280">Medium (1280 wide)</option><option value="1920">Large (1920 wide)</option></select>
-        <label>Live view frames per second<small>Lower uses less Wi-Fi and keeps the phone cooler</small></label>
-        <input data-k="streamFps" type="number" min="1" max="30">
-        <label>Live view quality (30 to 95)</label>
-        <input data-k="jpegQuality" type="number" min="30" max="95">
-        <label>Date and time on the live view</label>
-        <input type="checkbox" data-k="timestamp">
-      </div>
-      <div class="row"><button class="primary" onclick="save()">Save</button></div>
-    </details>
-    <details>
-      <summary>Recording details</summary>
-      <div class="form">
-        <label>Recording quality</label>
-        <select data-k="videoQuality"><option value="SD">SD (480p, smallest)</option><option value="HD">HD (720p)</option><option value="FHD">Full HD (1080p)</option></select>
-        <label>Recording bitrate (Mbps)<small>4 is about 30 MB a minute. Lower means smaller files, higher means sharper video.</small></label>
-        <input data-k="videoBitrateMbps" type="number" min="1" max="20">
-        <label>Record sound</label>
-        <input type="checkbox" data-k="recordAudio">
-        <label>Clip length (minutes)<small>Recordings are split into clips this long</small></label>
-        <input data-k="segmentMinutes" type="number" min="1" max="60">
-        <label>Motion sensitivity (1 to 10)<small>Higher reacts to smaller movements</small></label>
-        <input data-k="motionSensitivity" type="number" min="1" max="10">
-        <label>Keep recording after motion stops (seconds)</label>
-        <input data-k="motionHoldSeconds" type="number" min="5" max="300">
-        <label>Phone storage limit (GB)<small>Oldest clips on the phone are removed past this</small></label>
-        <input data-k="phoneStorageGb" type="number" min="1" max="64">
-      </div>
-      <div class="row"><button class="primary" onclick="save()">Save</button></div>
-    </details>
-    <details>
-      <summary>Security and start up</summary>
-      <div class="form">
-        <label>Dashboard password<small>Optional. Your browser will ask for it (any user name works).</small></label>
-        <input data-k="webPassword" type="password" autocomplete="new-password">
-        <label>Start automatically when the phone turns on</label>
-        <input type="checkbox" data-k="autoStart">
-      </div>
-      <div class="row"><button class="primary" onclick="save()">Save</button></div>
-    </details>
-    <details>
-      <summary>Use this camera in other apps</summary>
-      <p class="note">Live video (MJPEG), works in VLC, Home Assistant, go2rtc, Frigate and most NVR apps:<br>
-        <code id="urlStream"></code></p>
-      <p class="note">A single picture: <code id="urlShot"></code></p>
-      <p class="note">If you set a dashboard password, add <code>?key=yourpassword</code> to these links.</p>
-    </details>
+  <section class="wide">
+    <div class="card">
+      <h2>Settings</h2>
+      <details>
+        <summary>Save recordings to the NAS</summary>
+        <div class="form">
+          <label>Save to the NAS<small>Copies each clip to a shared folder, then frees up the phone.</small></label>
+          <input type="checkbox" data-k="nasEnabled">
+          <label>NAS address<small>Like 192.168.29.105, or its Tailscale name</small></label>
+          <input data-k="nasHost" placeholder="192.168.29.105" autocapitalize="none" autocorrect="off">
+          <label>Shared folder name</label>
+          <input data-k="nasShare" placeholder="cameras" autocapitalize="none" autocorrect="off">
+          <label>Folder inside it<small>Leave empty to save straight into the share</small></label>
+          <input data-k="nasFolder" autocapitalize="none" autocorrect="off">
+          <label>NAS user name</label>
+          <input data-k="nasUser" autocomplete="off" autocapitalize="none" autocorrect="off">
+          <label>NAS password</label>
+          <input data-k="nasPassword" type="password" autocomplete="new-password">
+          <label>Keep a copy on the phone<small>Usually off, so the phone never fills up</small></label>
+          <input type="checkbox" data-k="keepAfterUpload">
+        </div>
+        <div class="row">
+          <button class="primary" onclick="save()">Save</button>
+          <button onclick="testNas()">Test NAS connection</button>
+          <button onclick="act('uploadnow').then(()=>toast('Uploading waiting clips'))">Upload waiting clips now</button>
+        </div>
+      </details>
+      <details>
+        <summary>Camera and picture</summary>
+        <div class="form">
+          <label>Camera name<small>Shown on the video and used for the NAS folder</small></label>
+          <input data-k="cameraName">
+          <label>Rotate picture<small>Try these if the picture is sideways or upside down</small></label>
+          <select data-k="rotation"><option value="0">0°</option><option value="90">90°</option><option value="180">180°</option><option value="270">270°</option></select>
+          <label>Live view size</label>
+          <select data-k="streamWidth"><option value="640">Small (640 wide)</option><option value="1280">Medium (1280 wide)</option><option value="1920">Large (1920 wide)</option></select>
+          <label>Live view frames per second<small>Lower uses less Wi-Fi and keeps the phone cooler</small></label>
+          <input data-k="streamFps" type="number" inputmode="numeric" min="1" max="30">
+          <label>Live view quality (30 to 95)</label>
+          <input data-k="jpegQuality" type="number" inputmode="numeric" min="30" max="95">
+          <label>Date and time on the live view</label>
+          <input type="checkbox" data-k="timestamp">
+        </div>
+        <div class="row"><button class="primary" onclick="save()">Save</button></div>
+      </details>
+      <details>
+        <summary>Recording details</summary>
+        <div class="form">
+          <label>Recording quality</label>
+          <select data-k="videoQuality"><option value="SD">SD (480p, smallest)</option><option value="HD">HD (720p)</option><option value="FHD">Full HD (1080p)</option></select>
+          <label>Recording bitrate (Mbps)<small>4 is about 30 MB a minute. Lower means smaller files, higher means sharper video.</small></label>
+          <input data-k="videoBitrateMbps" type="number" inputmode="numeric" min="1" max="20">
+          <label>Record sound</label>
+          <input type="checkbox" data-k="recordAudio">
+          <label>Clip length (minutes)<small>Recordings are split into clips this long</small></label>
+          <input data-k="segmentMinutes" type="number" inputmode="numeric" min="1" max="60">
+          <label>Motion sensitivity (1 to 10)<small>Higher reacts to smaller movements</small></label>
+          <input data-k="motionSensitivity" type="number" inputmode="numeric" min="1" max="10">
+          <label>Keep recording after motion stops (seconds)</label>
+          <input data-k="motionHoldSeconds" type="number" inputmode="numeric" min="5" max="300">
+          <label>Phone storage limit (GB)<small>Oldest clips on the phone are removed past this</small></label>
+          <input data-k="phoneStorageGb" type="number" inputmode="numeric" min="1" max="64">
+          <label>Start automatically when the phone turns on</label>
+          <input type="checkbox" data-k="autoStart">
+        </div>
+        <div class="row"><button class="primary" onclick="save()">Save</button></div>
+      </details>
+      <details>
+        <summary>Change login</summary>
+        <div class="form">
+          <label>User name</label>
+          <input id="cpUser" autocomplete="username" autocapitalize="none" autocorrect="off">
+          <label>Current password</label>
+          <input id="cpCur" type="password" autocomplete="current-password">
+          <label>New password<small>At least 6 characters. Everyone gets signed out and signs in again.</small></label>
+          <input id="cpNew" type="password" autocomplete="new-password">
+        </div>
+        <div class="row"><button class="primary" onclick="changeLogin()">Change login</button></div>
+      </details>
+      <details>
+        <summary>Use this camera in other apps</summary>
+        <p class="note">Live video (MJPEG), for VLC, Home Assistant, go2rtc, Frigate and most NVR apps:<br>
+          <code id="urlStream"></code></p>
+        <p class="note">A single picture: <code id="urlShot"></code></p>
+        <p class="note">These need your password: add <code>?key=yourpassword</code> to the end, or give the app your user name and password.</p>
+      </details>
+    </div>
   </section>
 </main>
+</div>
 
 <div class="toast" id="toast"></div>
 
 <script>
 const $ = id => document.getElementById(id);
-let status = {}, settings = {}, toastTimer;
+let status = {}, settings = {}, toastTimer, timers = [];
 
 function toast(t) { const e = $('toast'); e.textContent = t; e.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => e.classList.remove('show'), 3500); }
-async function api(path, opts) { const r = await fetch(path, opts); if (!r.ok) throw new Error(r.status); return r.json(); }
-function act(what, extra = '') { return api('/api/action?do=' + what + extra, { method: 'POST' }).then(r => { refresh(); return r; }).catch(() => toast('The phone did not answer')); }
+function show(view) { ['setupView', 'loginView', 'appView'].forEach(v => $(v).hidden = v !== view); }
+
+async function api(path, opts = {}) {
+  const r = await fetch(path, Object.assign({ credentials: 'same-origin' }, opts));
+  if (r.status === 401 && !path.startsWith('/api/login')) { stopApp(); boot(); throw new Error('login'); }
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok && !('ok' in data)) throw new Error(r.status);
+  return data;
+}
+function post(path, body) { return api(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) }); }
+function act(what, extra = '') { return post('/api/action?do=' + what + extra).then(r => { refresh(); return r; }).catch(e => { if (e.message !== 'login') toast('The phone did not answer'); }); }
 function size(b) { if (b > 1e9) return (b / 1e9).toFixed(1) + ' GB'; if (b > 1e6) return (b / 1e6).toFixed(0) + ' MB'; return (b / 1e3).toFixed(0) + ' KB'; }
 function ago(s) { if (s < 0) return 'not yet'; if (s < 60) return s + 's ago'; if (s < 3600) return Math.floor(s / 60) + ' min ago'; return Math.floor(s / 3600) + ' h ago'; }
+function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
 
-function startLive() {
-  const img = $('live');
-  img.onload = () => { $('viewmsg').style.display = 'none'; };
-  img.onerror = () => { $('viewmsg').style.display = 'block'; $('viewmsg').textContent = 'Live view lost, reconnecting…'; setTimeout(startLive, 3000); };
-  img.src = '/stream.mjpeg?t=' + Date.now();
+/* ---------- login ---------- */
+async function boot() {
+  let s;
+  try { s = await (await fetch('/api/session', { credentials: 'same-origin' })).json(); }
+  catch (e) { show('loginView'); $('loginErr').textContent = 'Can\'t reach the phone. Is it on and on Wi-Fi?'; setTimeout(boot, 5000); return; }
+  if (s.setup) { show('setupView'); $('su').focus(); }
+  else if (!s.loggedIn) { show('loginView'); }
+  else startApp();
+}
+async function doSetup(e) {
+  e.preventDefault();
+  if ($('sp').value !== $('sp2').value) { $('setupErr').textContent = 'The two passwords are different.'; return; }
+  const r = await post('/api/setup', { user: $('su').value, password: $('sp').value }).catch(() => ({ message: 'The phone did not answer.' }));
+  if (r.ok) startApp(); else $('setupErr').textContent = r.message || 'Something went wrong.';
+}
+async function doLogin(e) {
+  e.preventDefault();
+  $('loginErr').textContent = '';
+  const r = await post('/api/login', { user: $('lu').value, password: $('lp').value }).catch(() => ({ message: 'The phone did not answer.' }));
+  if (r.ok) { $('lp').value = ''; startApp(); } else $('loginErr').textContent = r.message || 'Wrong user name or password.';
+}
+async function logout() { await fetch('/api/logout', { method: 'POST', credentials: 'same-origin' }); stopApp(); show('loginView'); }
+async function changeLogin() {
+  const r = await post('/api/password', { user: $('cpUser').value, current: $('cpCur').value, password: $('cpNew').value }).catch(() => ({ message: 'The phone did not answer.' }));
+  toast(r.ok ? 'Login changed' : (r.message || 'Could not change it'));
+  if (r.ok) { $('cpCur').value = ''; $('cpNew').value = ''; }
 }
 
+/* ---------- live view ----------
+   Browsers that show MJPEG get the real stream. iPhone Safari (and anything else that can't)
+   falls back to fetching one picture after another, which looks the same at these frame rates. */
+let liveMode = null, liveGen = 0;
+const isAppleMobile = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+function startLive() {
+  const gen = ++liveGen;
+  const img = $('live');
+  $('viewmsg').hidden = false; $('viewmsg').textContent = 'Starting the live view…';
+  if (liveMode === 'snap' || isAppleMobile) return snapLoop(gen);
+  img.onerror = null;
+  img.src = '/stream.mjpeg?t=' + Date.now();
+  setTimeout(() => {
+    if (gen !== liveGen) return;
+    if (img.naturalWidth > 0) { $('viewmsg').hidden = true; liveMode = 'mjpeg'; watchMjpeg(gen); }
+    else { liveMode = 'snap'; img.removeAttribute('src'); snapLoop(gen); }
+  }, 3500);
+}
+function watchMjpeg(gen) {
+  $('live').onerror = () => { if (gen === liveGen) { $('viewmsg').hidden = false; $('viewmsg').textContent = 'Live view lost, reconnecting…'; setTimeout(startLive, 2500); } };
+}
+async function snapLoop(gen) {
+  const img = $('live');
+  let lastUrl = null, fails = 0;
+  while (gen === liveGen) {
+    if (document.hidden || status.paused) { await new Promise(r => setTimeout(r, 1000)); continue; }
+    const t0 = performance.now();
+    try {
+      const r = await fetch('/snapshot.jpg?t=' + Date.now(), { credentials: 'same-origin', cache: 'no-store' });
+      if (r.status === 401) { stopApp(); boot(); return; }
+      if (!r.ok) throw new Error(r.status);
+      const url = URL.createObjectURL(await r.blob());
+      img.src = url;
+      if (lastUrl) URL.revokeObjectURL(lastUrl);
+      lastUrl = url; fails = 0;
+      $('viewmsg').hidden = true;
+    } catch (e) {
+      if (++fails > 3) { $('viewmsg').hidden = false; $('viewmsg').textContent = status.paused ? 'Camera paused' : 'Waiting for the camera…'; }
+      await new Promise(r => setTimeout(r, 1500));
+    }
+    const gap = 1000 / Math.min(12, settings.streamFps || 10);
+    const wait = gap - (performance.now() - t0);
+    if (wait > 0) await new Promise(r => setTimeout(r, wait));
+  }
+}
+
+/* ---------- dashboard ---------- */
+function startApp() {
+  show('appView');
+  stopApp();
+  loadSettings().then(refresh);
+  startLive();
+  loadRecordings();
+  timers.push(setInterval(refresh, 1500), setInterval(loadRecordings, 15000));
+}
+function stopApp() { timers.forEach(clearInterval); timers = []; liveGen++; $('live').removeAttribute('src'); }
+
 async function refresh() {
-  try { status = await api('/api/status'); } catch (e) { $('subtitle').textContent = 'Phone not reachable'; return; }
+  try { status = await api('/api/status'); } catch (e) { if (e.message !== 'login') $('subtitle').textContent = 'Phone not reachable'; return; }
   const s = status;
-  $('title').textContent = settings.cameraName || 'Sehra Cam';
-  $('subtitle').textContent = (s.addresses || []).map(a => a + ':' + s.port).join('  ·  ') + '  ·  v' + s.version;
+  $('title').textContent = s.cameraName || 'Sehra Cam';
+  $('subtitle').textContent = (s.addresses || []).map(a => a + ':' + s.port).join(' · ') + ' · v' + s.version;
   const pills = [];
   if (s.error) pills.push(['bad', s.error]);
   else if (s.paused) pills.push(['', 'Paused']);
@@ -239,19 +438,19 @@ async function refresh() {
   if (s.motionNow) pills.push(['motion', 'Motion']);
   pills.push(['', 'Battery ' + s.battery + '%' + (s.charging ? ' ⚡' : '')]);
   if (s.temperature >= 42) pills.push(['bad', 'Hot ' + s.temperature + '°C']);
-  $('pills').innerHTML = pills.map(([c, t]) => `<span class="pill ${c}">${t}</span>`).join('');
+  $('pills').innerHTML = pills.map(([c, t]) => `<span class="pill ${c}">${esc(t)}</span>`).join('');
 
   document.querySelectorAll('#modeSeg button').forEach(b => b.classList.toggle('on', b.dataset.mode === s.recordMode));
-  $('recBtn').textContent = s.manualRecordSecondsLeft > 0 ? '■ Stop manual recording (' + Math.ceil(s.manualRecordSecondsLeft / 60) + ' min left)' : '● Record 5 minutes now';
-  $('recBtn').className = s.manualRecordSecondsLeft > 0 ? 'danger' : '';
+  const manual = s.manualRecordSecondsLeft > 0;
+  $('recBtn').textContent = manual ? '■ Stop recording (' + Math.ceil(s.manualRecordSecondsLeft / 60) + ' min left)' : '● Record 5 minutes now';
+  $('recBtn').className = manual ? 'danger' : '';
   $('recBtn').disabled = !s.canRecord;
-  $('torchBtn').textContent = s.torch ? 'Light: on' : 'Light: off';
-  $('torchBtn').className = s.torch ? 'on' : '';
+  $('torchBtn').lastElementChild.textContent = s.torch ? 'Light on' : 'Light';
+  $('torchBtn').classList.toggle('on', !!s.torch);
   $('torchBtn').disabled = !s.hasFlash;
-  $('pauseBtn').textContent = s.paused ? 'Resume camera' : 'Pause camera';
-  const pct = Math.min(100, Math.round(s.motionScore * 400));
-  $('motionVal').textContent = Math.round(s.motionScore * 100) + '% of the picture changed, last motion ' + ago(s.secondsSinceMotion);
-  $('motionBar').style.width = pct + '%';
+  $('pauseBtn').innerHTML = s.paused ? '<span class="ic">▶</span><span>Resume</span>' : '<span class="ic">⏸</span><span>Pause</span>';
+  $('motionVal').textContent = 'Motion ' + Math.round(s.motionScore * 100) + '% · last seen ' + ago(s.secondsSinceMotion);
+  $('motionBar').style.width = Math.min(100, Math.round(s.motionScore * 400)) + '%';
 
   const nas = !s.nasEnabled ? 'Off' : s.nasError ? '⚠ ' + s.nasError : s.nasUploading ? 'Uploading ' + s.nasUploading : (s.nasWaiting ? s.nasWaiting + ' clip(s) waiting' : 'Up to date');
   $('stats').innerHTML = `
@@ -261,7 +460,7 @@ async function refresh() {
     <div><span>Free space</span>${size(s.freeBytes)}</div>
     <div><span>Watching now</span>${s.viewers}</div>
     <div><span>Sent to NAS</span>${s.nasUploaded} this session</div>
-    <div class="full"><span>NAS</span>${nas}</div>`;
+    <div class="full"><span>NAS</span>${esc(nas)}</div>`;
   $('log').textContent = (s.events || []).join('\n');
 }
 
@@ -269,12 +468,15 @@ async function loadRecordings() {
   try {
     const list = await api('/api/recordings');
     $('recNote').textContent = list.length ? '' : (status.nasEnabled ? 'Nothing waiting. Clips go to the NAS as soon as they finish.' : 'No clips yet. Turn on recording above.');
-    $('recTable').innerHTML = list.slice(0, 200).map(f => `<tr><td>${f.name}</td><td class="r">${size(f.bytes)}${f.onNas ? ' · on NAS' : ''}</td>
-      <td class="r"><a href="/recordings/${encodeURIComponent(f.name)}" target="_blank">Play</a><a href="/recordings/${encodeURIComponent(f.name)}?download=1">Download</a>
-      <a href="#" onclick="del('${f.name}');return false">Delete</a></td></tr>`).join('');
+    $('recList').innerHTML = list.slice(0, 200).map(f => {
+      const u = '/recordings/' + encodeURIComponent(f.name);
+      return `<div class="file"><span class="name">${esc(f.name)}</span><span class="meta">${size(f.bytes)}${f.onNas ? ' · on NAS' : ''}</span>
+        <a href="${u}" target="_blank">Play</a><a href="${u}?download=1">Download</a><a href="#" data-del="${esc(f.name)}">Delete</a></div>`;
+    }).join('');
+    $('recList').querySelectorAll('[data-del]').forEach(a => a.onclick = e => { e.preventDefault(); del(a.dataset.del); });
   } catch (e) {}
 }
-async function del(n) { if (!confirm('Delete ' + n + '?')) return; await fetch('/recordings/' + encodeURIComponent(n) + '?delete=1', { method: 'POST' }); loadRecordings(); }
+async function del(n) { if (!confirm('Delete ' + n + '?')) return; await fetch('/recordings/' + encodeURIComponent(n) + '?delete=1', { method: 'POST', credentials: 'same-origin' }); loadRecordings(); }
 
 async function loadSettings() {
   settings = await api('/api/settings');
@@ -282,32 +484,34 @@ async function loadSettings() {
     const v = settings[el.dataset.k];
     if (el.type === 'checkbox') el.checked = !!v; else el.value = v ?? '';
   });
-  const base = location.origin;
-  $('urlStream').textContent = base + '/stream.mjpeg';
-  $('urlShot').textContent = base + '/snapshot.jpg';
+  $('cpUser').value = settings.loginUser || '';
+  $('urlStream').textContent = location.origin + '/stream.mjpeg';
+  $('urlShot').textContent = location.origin + '/snapshot.jpg';
 }
 async function save() {
   const body = {};
   document.querySelectorAll('[data-k]').forEach(el => { body[el.dataset.k] = el.type === 'checkbox' ? el.checked : el.value; });
   try {
-    const r = await api('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-    toast(r.changed.length ? 'Saved' : 'Nothing changed');
+    const r = await post('/api/settings', body);
+    toast(r.changed && r.changed.length ? 'Saved' : 'Nothing changed');
     await loadSettings(); refresh();
-    if (r.changed.some(k => ['lens', 'rotation', 'streamWidth'].includes(k))) setTimeout(startLive, 1500);
-  } catch (e) { toast('Could not save, the phone did not answer'); }
+    if ((r.changed || []).some(k => ['lens', 'rotation', 'streamWidth'].includes(k))) setTimeout(startLive, 1500);
+  } catch (e) { if (e.message !== 'login') toast('Could not save, the phone did not answer'); }
 }
 async function testNas() { await save(); toast('Testing the NAS…'); const r = await act('testnas'); if (r) toast(r.message); }
 function setMode(m) { act('mode', '&mode=' + m).then(() => loadSettings()); }
 function toggleTorch() { act('torch', '&on=' + (status.torch ? 0 : 1)); }
 function togglePause() { act(status.paused ? 'resume' : 'pause').then(() => setTimeout(startLive, 1500)); }
 function toggleRecord() { status.manualRecordSecondsLeft > 0 ? act('stoprecord') : act('record', '&minutes=5'); }
-function fullscreen() { const v = $('viewer'); (v.requestFullscreen || v.webkitRequestFullscreen).call(v); }
+function fullscreen(on) {
+  const v = $('viewer');
+  if (on && v.requestFullscreen && !isAppleMobile) { v.requestFullscreen().catch(() => v.classList.add('fs')); return; }
+  if (!on && document.fullscreenElement) document.exitFullscreen();
+  v.classList.toggle('fs', on);
+}
+document.addEventListener('keydown', e => { if (e.key === 'Escape') fullscreen(false); });
 
-loadSettings().then(refresh);
-startLive();
-loadRecordings();
-setInterval(refresh, 1500);
-setInterval(loadRecordings, 15000);
+boot();
 </script>
 </body>
 </html>

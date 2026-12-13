@@ -11,22 +11,87 @@ class Dashboard(private val svc: CameraService) {
     private val page: ByteArray by lazy { svc.assets.open("index.html").use { it.readBytes() } }
 
     fun handle(req: HttpServer.Request, res: HttpServer.Response) {
-        if (!HttpServer.authorized(req, svc.settings.str("webPassword"))) {
-            res.send(401, "text/plain", "Password needed".toByteArray(), mapOf("WWW-Authenticate" to "Basic realm=\"Sehra Cam\""))
+        val auth = svc.auth
+        // Open to everyone: the page itself (it holds no data) and the login endpoints.
+        when (req.path) {
+            "/", "/index.html" -> return res.send(200, "text/html; charset=utf-8", page)
+            "/api/session" -> return res.json(
+                JSONObject().put("setup", !auth.isSetUp).put("loggedIn", auth.allowed(req))
+                    .put("user", if (auth.allowed(req)) auth.user else "").toString(),
+            )
+            "/api/setup" -> return setup(req, res)
+            "/api/login" -> return login(req, res)
+            "/api/logout" -> {
+                auth.logout(auth.cookie(req, Auth.COOKIE))
+                return res.send(200, "application/json", "{\"ok\":true}".toByteArray(), mapOf("Set-Cookie" to clearCookie()))
+            }
+        }
+        if (!auth.allowed(req)) {
+            val extra = if (req.path.startsWith("/api/")) emptyMap() else mapOf("WWW-Authenticate" to "Basic realm=\"Sehra Cam\"")
+            res.send(401, "application/json", "{\"error\":\"login\"}".toByteArray(), extra)
             return
         }
         when {
-            req.path == "/" || req.path == "/index.html" -> res.send(200, "text/html; charset=utf-8", page)
             req.path == "/stream.mjpeg" || req.path == "/video" || req.path == "/mjpeg" -> stream(res)
             req.path == "/snapshot.jpg" || req.path == "/shot.jpg" -> snapshot(req, res)
             req.path == "/api/status" -> res.json(svc.status().toString())
-            req.path == "/api/settings" && req.method == "GET" -> res.json(svc.settings.toJson().toString())
+            req.path == "/api/settings" && req.method == "GET" -> res.json(svc.settings.toJson().put("loginUser", auth.user).toString())
             req.path == "/api/settings" && req.method == "POST" -> saveSettings(req, res)
+            req.path == "/api/password" && req.method == "POST" -> changePassword(req, res)
             req.path == "/api/action" -> action(req, res)
             req.path == "/api/recordings" -> recordings(res)
             req.path.startsWith("/recordings/") -> recordingFile(req, res)
             else -> res.text(404, "Not found")
         }
+    }
+
+    private fun sessionCookie(token: String) =
+        "${Auth.COOKIE}=$token; Path=/; Max-Age=${Auth.MAX_AGE_SECONDS}; HttpOnly; SameSite=Lax"
+
+    private fun clearCookie() = "${Auth.COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax"
+
+    private fun body(req: HttpServer.Request): JSONObject = try { JSONObject(req.bodyText) } catch (_: Exception) { JSONObject() }
+
+    private fun validNew(user: String, password: String): String? = when {
+        user.isBlank() -> "Pick a user name."
+        password.length < 6 -> "Use at least 6 characters for the password."
+        else -> null
+    }
+
+    private fun setup(req: HttpServer.Request, res: HttpServer.Response) {
+        if (svc.auth.isSetUp) return res.json("{\"ok\":false,\"message\":\"A login is already set.\"}", 403)
+        val b = body(req)
+        val user = b.optString("user").trim()
+        val pass = b.optString("password")
+        validNew(user, pass)?.let { return res.json(JSONObject().put("ok", false).put("message", it).toString(), 400) }
+        svc.auth.setCredentials(user, pass)
+        svc.log("Dashboard login created for $user")
+        val token = svc.auth.login(user, pass)!!
+        res.send(200, "application/json", "{\"ok\":true}".toByteArray(), mapOf("Set-Cookie" to sessionCookie(token)))
+    }
+
+    private fun login(req: HttpServer.Request, res: HttpServer.Response) {
+        val b = body(req)
+        val token = svc.auth.login(b.optString("user"), b.optString("password"))
+        if (token == null) {
+            val msg = if (svc.auth.lockedOut) "Too many wrong tries. Wait 5 minutes and try again." else "Wrong user name or password."
+            svc.log("Failed dashboard login from ${req.socket.inetAddress.hostAddress}")
+            return res.json(JSONObject().put("ok", false).put("message", msg).toString(), 401)
+        }
+        res.send(200, "application/json", "{\"ok\":true}".toByteArray(), mapOf("Set-Cookie" to sessionCookie(token)))
+    }
+
+    private fun changePassword(req: HttpServer.Request, res: HttpServer.Response) {
+        val b = body(req)
+        if (!svc.auth.checkPassword(b.optString("current")))
+            return res.json("{\"ok\":false,\"message\":\"The current password is wrong.\"}", 400)
+        val user = b.optString("user").trim().ifEmpty { svc.auth.user }
+        val pass = b.optString("password")
+        validNew(user, pass)?.let { return res.json(JSONObject().put("ok", false).put("message", it).toString(), 400) }
+        svc.auth.setCredentials(user, pass)
+        svc.log("Dashboard login changed")
+        val token = svc.auth.login(user, pass)!!
+        res.send(200, "application/json", "{\"ok\":true}".toByteArray(), mapOf("Set-Cookie" to sessionCookie(token)))
     }
 
     private fun stream(res: HttpServer.Response) {
