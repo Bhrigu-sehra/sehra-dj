@@ -1,0 +1,107 @@
+name: Build desktop apps
+
+# Builds the Windows installer and the Mac app from desktop/.
+# Runs only when desktop files change, so the iOS build is never touched.
+# Releases are tagged desktop-v1.0.N and are never marked "latest",
+# because SideStore reads the iOS apps.json from the latest release.
+
+on:
+  push:
+    branches: [main, "claude/**"]
+    paths: ["desktop/**", ".github/workflows/desktop.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  VERSION: 1.0.${{ github.run_number }}
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            name: windows
+            args: "--bundles nsis,msi"
+          - os: macos-15
+            name: mac
+            args: "--target universal-apple-darwin --bundles app,dmg"
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: desktop
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: Install Rust
+        run: |
+          rustup update stable --no-self-update
+          rustup default stable
+          if [ "${{ matrix.name }}" = "mac" ]; then rustup target add aarch64-apple-darwin x86_64-apple-darwin; fi
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            desktop/src-tauri/target
+          key: cargo-${{ matrix.name }}-${{ hashFiles('desktop/src-tauri/Cargo.toml', 'desktop/src-tauri/Cargo.lock') }}
+          restore-keys: cargo-${{ matrix.name }}-
+
+      - run: npm ci
+
+      - name: Build
+        run: npx tauri build ${{ matrix.args }} --config "{\"version\":\"$VERSION\"}"
+
+      - name: Collect files
+        run: |
+          mkdir -p out
+          if [ "${{ matrix.name }}" = "windows" ]; then
+            cp src-tauri/target/release/bundle/nsis/*.exe "out/SehraDJ-$VERSION-Windows-Setup.exe"
+            cp src-tauri/target/release/bundle/msi/*.msi "out/SehraDJ-$VERSION-Windows.msi"
+          else
+            cp src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg "out/SehraDJ-$VERSION-Mac.dmg"
+            codesign -dv --verbose=2 "src-tauri/target/universal-apple-darwin/release/bundle/macos/Sehra DJ.app" 2>&1 | head -5 || true
+          fi
+          ls -la out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SehraDJ-${{ env.VERSION }}-${{ matrix.name }}
+          path: desktop/out/*
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: files
+          merge-multiple: true
+
+      - name: Publish release (not marked latest)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -la files
+          gh release create "desktop-v$VERSION" files/* \
+            --repo "${{ github.repository }}" \
+            --target "$GITHUB_SHA" \
+            --title "Sehra DJ for Windows and Mac $VERSION" \
+            --notes "Desktop build from ${GITHUB_REF_NAME} at ${GITHUB_SHA::7}. Windows: run the Setup .exe. Mac: open the .dmg and drag Sehra DJ to Applications. See desktop/INSTALL.md." \
+            --latest=false
