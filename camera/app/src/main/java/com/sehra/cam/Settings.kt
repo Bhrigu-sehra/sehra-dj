@@ -44,6 +44,11 @@ class Settings(context: Context) {
             Field.Num("phoneStorageGb", 4, 1, 64),
             Field.Bool("autoStart", true),
             Field.Bool("autoUpdate", true),
+            Field.Str("webhookUrl", ""),               // n8n webhook for alerts and battery events
+            Field.Bool("secureMode", false),           // send a motion alert every time
+            Field.Num("alertCooldownSeconds", 60, 10, 3600),
+            Field.Num("chargeStopAt", 100, 50, 100),   // ask n8n to switch the plug off here
+            Field.Num("chargeStartAt", 40, 10, 90),    // and back on here
         )
         private val byKey = FIELDS.associateBy { it.key }
         const val SECRET_PLACEHOLDER = "********"

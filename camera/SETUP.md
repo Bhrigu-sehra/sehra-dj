@@ -188,6 +188,102 @@ Opening the live view in more places costs very little: each picture is made onc
 
 If the phone warms up past 42°C, the live view slows to 8 frames a second, and past 45°C to 3, until it cools down. Recording isn't affected. The dashboard shows a *Warm* or *Hot* tag while this is happening.
 
+## WhatsApp control and intruder alerts (n8n + WAHA)
+
+Your NAS already runs n8n and WAHA, so the phone doesn't need anything WhatsApp-related. It only talks to n8n, and n8n talks to WhatsApp. This costs the phone almost nothing: it sends a message only when something happens.
+
+What you get:
+
+| Send on WhatsApp | What happens |
+| --- | --- |
+| `status` | Battery, temperature, on or off, recording, last motion |
+| `cam off` / `cam on` | Stops or starts the camera |
+| `secure on` / `secure off` | Intruder alerts with a picture on every motion (at most one a minute by default) |
+| `snap` | Sends a picture right now |
+| `help` | The list of commands |
+
+With more cameras, add the number: `snap 2`, `cam off 1`. Without a number, it goes to every camera.
+
+**1. Get the camera's API key.** In the dashboard, *Settings → WhatsApp and automations*. Copy the API key.
+
+**2. Import the two workflows into n8n.** In n8n: *Workflows → Add workflow → ⋯ → Import from URL*, once for each:
+
+- `https://raw.githubusercontent.com/bhrigu-sehra/sehra-dj/claude/project-thread-tkcxx3/camera/n8n/sehracam-whatsapp-commands.json`
+- `https://raw.githubusercontent.com/bhrigu-sehra/sehra-dj/claude/project-thread-tkcxx3/camera/n8n/sehracam-alerts.json`
+
+In each workflow, open the **Handle** node and change the lines at the top:
+
+- `MY_CHAT`: your WhatsApp number with the country code and `@c.us`, like `919812345678@c.us`. Only messages from this number are obeyed.
+- `WAHA`: where WAHA runs, like `http://192.168.29.105:3000`, plus `WAHA_KEY` if you set an API key in WAHA.
+- `CAMERAS` (commands workflow only): the phone's address and the API key from step 1.
+
+Save both and switch them to **Active**.
+
+**3. Point WAHA at n8n.** In the WAHA dashboard, open your session's settings, add a webhook with the address `http://192.168.29.105:5678/webhook/sehracam-whatsapp`, and tick the `message` event. If WAHA runs on your own WhatsApp number (you'd message yourself), tick `message.any` instead.
+
+**4. Point the camera at n8n.** Back in the dashboard, *Settings → WhatsApp and automations*:
+
+- n8n webhook address: `http://192.168.29.105:5678/webhook/sehracam-alert`
+- Click **Send a test alert**. A picture should arrive on WhatsApp.
+- Turn on **Secure mode** whenever you want alerts (or just send `secure on`).
+
+Tip: give the phone a fixed IP address in your router, so n8n always finds it.
+
+## Charging loop with the Aziot plug
+
+Android won't let an app stop charging, so the plug does it: the server reads the phone's battery and switches the plug **off at 100%** and **on at 40%** (change both in the dashboard under *WhatsApp and automations*). If the phone gets hot it switches off early, and if the phone stops answering it switches the plug on so the battery never runs flat.
+
+Aziot plugs run on Tuya, the same system as the Smart Life app. The server needs the plug's local key once, which comes from a free Tuya developer account.
+
+**1. Get the plug's key (one time, about 10 minutes).**
+
+1. If the plug is only in the Aziot app, also add it to the **Smart Life** app (same Wi-Fi setup).
+2. Sign up at `iot.tuya.com`. Create a *Cloud project*: industry *Smart Home*, data centre *India*.
+3. In the project: *Devices → Link App Account → Add App Account*, and scan the QR code with the Smart Life app.
+4. Note the project's *Access ID* and *Access Secret* on its *Overview* page.
+
+**2. On the server, over SSH:**
+
+```bash
+python3 -m venv ~/.sehracam-venv
+~/.sehracam-venv/bin/pip install tinytuya
+mkdir -p ~/sehracam && cd ~/sehracam
+~/.sehracam-venv/bin/python -m tinytuya wizard
+```
+
+Paste the Access ID and Secret, pick region `in`, and say yes to scanning. It prints each device with its `id`, `key`, `ip` and `version`. Find the plug.
+
+**3. Fill in the settings file:**
+
+```bash
+mkdir -p ~/.config/sehracam
+nano ~/.config/sehracam/charge-loop.json
+```
+
+```json
+{
+  "phone": "http://192.168.29.84:8080",
+  "apiKey": "API key from the dashboard",
+  "plugId": "id from the wizard",
+  "plugIp": "ip from the wizard",
+  "plugKey": "key from the wizard",
+  "plugVersion": 3.3
+}
+```
+
+**4. Download the script and try it:**
+
+```bash
+curl -fsSL -o ~/sehracam/charge-loop.py https://raw.githubusercontent.com/bhrigu-sehra/sehra-dj/claude/project-thread-tkcxx3/camera/tools/charge-loop.py
+~/.sehracam-venv/bin/python ~/sehracam/charge-loop.py
+```
+
+It prints the battery level and what it did. To run it every 2 minutes, `crontab -e` and add:
+
+```
+*/2 * * * * $HOME/.sehracam-venv/bin/python $HOME/sehracam/charge-loop.py >> $HOME/sehracam/charge-loop.log 2>&1
+```
+
 ## Watching from outside the house
 
 Install Tailscale on the phone (with the mouse, once) and sign in to your tailnet. The app then also shows a `100.x.x.x` address, and that address works from anywhere your PC or iPhone is on Tailscale.

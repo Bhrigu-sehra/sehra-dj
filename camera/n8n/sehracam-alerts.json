@@ -1,0 +1,50 @@
+{
+  "name": "Sehra Cam - alerts",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "sehracam-alert",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "7644846d-813d-494f-93d4-d20039e2a769"
+    },
+    {
+      "parameters": {
+        "jsCode": "// ---- Change these -----------------------------------------------------------\nconst MY_CHAT = '91XXXXXXXXXX@c.us';          // your WhatsApp number with country code, then @c.us\nconst WAHA = 'http://192.168.29.105:3000';     // where WAHA runs\nconst WAHA_KEY = '';                           // WAHA API key, if you set one\nconst SESSION = 'default';\n// Smart plug (optional). Leave empty if the plug script on the server handles charging.\nconst PLUG_OFF_URL = '';\nconst PLUG_ON_URL = '';\n// -----------------------------------------------------------------------------\n\nconst http = this.helpers.httpRequest.bind(this.helpers);\nconst e = $input.first().json.body || $input.first().json;\nconst wahaHeaders = WAHA_KEY ? { 'X-Api-Key': WAHA_KEY } : {};\nconst say = t => http({ method: 'POST', url: WAHA + '/api/sendText', headers: wahaHeaders, json: true,\n  body: { session: SESSION, chatId: MY_CHAT, text: t } });\n\nlet text = e.text || ('Sehra Cam: ' + e.event);\nif (e.event === 'motion') text += '\\n🔋 ' + e.battery + '%  🌡 ' + e.temperature + '°C\\nLive: ' + e.dashboard + '\\nReply *secure off* to stop alerts.';\n\nif (e.event === 'battery_full' && PLUG_OFF_URL) await http({ method: 'GET', url: PLUG_OFF_URL });\nif (e.event === 'battery_low' && PLUG_ON_URL) await http({ method: 'GET', url: PLUG_ON_URL });\n\nif (e.snapshot) {\n  try {\n    await http({ method: 'POST', url: WAHA + '/api/sendImage', headers: wahaHeaders, json: true,\n      body: { session: SESSION, chatId: MY_CHAT, caption: text, file: { mimetype: e.snapshotMime || 'image/jpeg', filename: 'alert.jpg', data: e.snapshot } } });\n    return [{ json: { ok: true } }];\n  } catch (err) { text += '\\n(Could not send the picture: ' + err.message + ')'; }\n}\nawait say(text);\nreturn [{ json: { ok: true } }];\n"
+      },
+      "name": "Handle",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        260,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Handle",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "active": false
+}

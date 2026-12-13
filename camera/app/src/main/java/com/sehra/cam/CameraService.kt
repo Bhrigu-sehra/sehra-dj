@@ -85,6 +85,8 @@ class CameraService : LifecycleService() {
         private set
     lateinit var peers: Peers
         private set
+    lateinit var notifier: Notifier
+        private set
     private val main = Handler(Looper.getMainLooper())
     private val analysisExec = Executors.newSingleThreadExecutor()
     private lateinit var server: HttpServer
@@ -142,6 +144,7 @@ class CameraService : LifecycleService() {
         auth = Auth(this)
         updater = Updater(this)
         peers = Peers(this)
+        notifier = Notifier(this)
         recordingsDir = File(getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: filesDir, "recordings").apply { mkdirs() }
         uploader = NasUploader(settings, recordingsDir)
         uploader.onResetLogin = { auth.reset(); log("Dashboard login cleared from the NAS. Open the dashboard to set a new one.") }
@@ -176,6 +179,7 @@ class CameraService : LifecycleService() {
         server.stop()
         peers.stop()
         updater.shutdown()
+        notifier.shutdown()
         uploader.shutdown()
         analysisExec.shutdown()
         wakeLock?.let { if (it.isHeld) it.release() }
@@ -306,7 +310,7 @@ class CameraService : LifecycleService() {
             val wantClean = FrameHub.cleanWanted()
             val wantStamped = FrameHub.stampedWanted()
             val watching = wantClean || wantStamped
-            val needMotion = settings.str("recordMode") == "motion"
+            val needMotion = settings.str("recordMode") == "motion" || settings.bool("secureMode")
             val fps = when {
                 wantClean -> maxOf(settings.num("streamFps"), settings.num("webcamFps"))
                 watching -> settings.num("streamFps")
@@ -328,6 +332,7 @@ class CameraService : LifecycleService() {
                 if (motion.check(bmp, settings.num("motionSensitivity"))) {
                     if (now - lastMotionAt > 60_000) log("Motion detected")
                     lastMotionAt = now
+                    notifier.motion(motion.lastScore)
                 }
             }
             if (!watching) return
@@ -387,16 +392,20 @@ class CameraService : LifecycleService() {
         lastHeatCheck = now
         val b = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) ?: return
         val t = b.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) / 10.0
+        val level = b.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) * 100 / b.getIntExtra(BatteryManager.EXTRA_SCALE, 100).coerceAtLeast(1)
+        val charging = b.getIntExtra(BatteryManager.EXTRA_STATUS, 0).let { it == BatteryManager.BATTERY_STATUS_CHARGING || it == BatteryManager.BATTERY_STATUS_FULL } ||
+            b.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
+        if (level >= 0) notifier.battery(level, charging)
         // Step up at 42 and 45 °C, step back down only once it has cooled a couple of degrees.
-        val level = when {
+        val heat = when {
             t >= 45 -> 2
             t >= 42 -> maxOf(1, if (heatLevel == 2 && t >= 43) 2 else 1)
             t >= 40 && heatLevel >= 1 -> 1
             else -> 0
         }
-        if (level != heatLevel) {
-            heatLevel = level
-            log(when (level) {
+        if (heat != heatLevel) {
+            heatLevel = heat
+            log(when (heat) {
                 2 -> "Phone is hot (${t}°C): live view slowed to 3 frames a second"
                 1 -> "Phone is warm (${t}°C): live view slowed to 8 frames a second"
                 else -> "Phone has cooled down (${t}°C): live view back to normal"
@@ -614,6 +623,27 @@ class CameraService : LifecycleService() {
     }
 
     /** Camera name made safe for file and folder names, e.g. "Camera 1". */
+    /** A short message for WhatsApp: on or off, battery, heat, recording. */
+    fun summary(): String {
+        val s = status()
+        val state = when {
+            s.optBoolean("paused") -> "⏸ Camera is off (paused)"
+            s.opt("error") is String -> "⚠️ ${s.optString("error")}"
+            else -> "🟢 Camera is on (${s.optString("lens")} camera)"
+        }
+        val mins = s.optLong("secondsSinceMotion", -1).let { if (it < 0) "none yet" else if (it < 60) "${it}s ago" else "${it / 60} min ago" }
+        return buildString {
+            appendLine("📷 ${settings.str("cameraName")}")
+            appendLine(state)
+            appendLine("🔋 Battery ${s.optInt("battery")}%" + if (s.optBoolean("charging")) " (charging)" else "")
+            appendLine("🌡 ${s.optDouble("temperature")}°C" + when (heatLevel) { 2 -> " (hot, live view slowed)"; 1 -> " (warm)"; else -> "" })
+            appendLine("🎥 Recording: ${s.optString("recordMode")}" + if (s.optBoolean("recording")) ", recording now" else "")
+            appendLine("🛡 Secure mode: " + if (settings.bool("secureMode")) "on" else "off")
+            appendLine("👀 Last motion: $mins")
+            append("💾 ${s.optInt("phoneFiles")} clip(s) waiting on the phone")
+        }
+    }
+
     fun safeName(): String = settings.str("cameraName").replace(Regex("[\\\\/:*?\"<>|]"), "").trim().ifEmpty { "Camera 1" }
 
     fun log(msg: String) {
@@ -656,6 +686,8 @@ class CameraService : LifecycleService() {
             put("charging", plugged)
             put("temperature", temp)
             put("heatLevel", heatLevel)
+            put("secureMode", settings.bool("secureMode"))
+            put("webhookResult", notifier.lastResult)
             put("phoneFiles", files.size)
             put("phoneBytes", files.sumOf { it.length() })
             put("freeBytes", stat.availableBytes)

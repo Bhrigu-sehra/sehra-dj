@@ -38,7 +38,9 @@ class Auth(context: Context) {
 
     /** Forgets the login, so the next visit to the dashboard asks to create a new one. */
     fun reset() {
+        val key = prefs.getString("apiKey", null)
         prefs.edit().clear().apply()
+        if (key != null) prefs.edit().putString("apiKey", key).apply()
         failures = 0
         lockedUntil = 0
     }
@@ -92,8 +94,22 @@ class Auth(context: Context) {
             .sortedBy { it.substringAfterLast(':').toLongOrNull() ?: 0 }
     }
 
-    /** Is this request allowed in? Session cookie, Basic auth, or ?key=. */
+    /** Key for automations (n8n): sent as the X-Api-Key header or ?apikey=. Made on first use. */
+    val apiKey: String
+        get() = prefs.getString("apiKey", null) ?: newApiKey()
+
+    fun newApiKey(): String {
+        val k = b64(ByteArray(18).also { random.nextBytes(it) }).replace('+', '-').replace('/', '_').trimEnd('=')
+        prefs.edit().putString("apiKey", k).apply()
+        return k
+    }
+
+    private fun apiKeyMatches(k: String?) =
+        !k.isNullOrEmpty() && MessageDigest.isEqual(k.toByteArray(), apiKey.toByteArray())
+
+    /** Is this request allowed in? Session cookie, API key, Basic auth, or ?key=. */
     fun allowed(req: HttpServer.Request): Boolean {
+        if (apiKeyMatches(req.headers["x-api-key"]) || apiKeyMatches(req.query["apikey"])) return true
         if (!isSetUp) return false
         if (validToken(cookie(req, COOKIE))) return true
         req.query["key"]?.let { if (checkPassword(it)) return true }

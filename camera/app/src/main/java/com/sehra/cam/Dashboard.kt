@@ -41,6 +41,9 @@ class Dashboard(private val svc: CameraService) {
             req.path.startsWith("/api/peers/") -> peerRequest(req, res)
             req.path == "/snapshot.jpg" || req.path == "/shot.jpg" -> snapshot(req, res)
             req.path == "/api/status" -> res.json(svc.status().toString())
+            req.path == "/api/summary" -> res.json(JSONObject().put("text", svc.summary()).toString())
+            req.path == "/api/apikey" && req.method == "GET" -> res.json(JSONObject().put("apiKey", svc.auth.apiKey).toString())
+            req.path == "/api/apikey" && req.method == "POST" -> res.json(JSONObject().put("apiKey", svc.auth.newApiKey()).toString())
             req.path == "/api/settings" && req.method == "GET" -> res.json(svc.settings.toJson().put("loginUser", auth.user).toString())
             req.path == "/api/settings" && req.method == "POST" -> saveSettings(req, res)
             req.path == "/api/password" && req.method == "POST" -> changePassword(req, res)
@@ -208,8 +211,8 @@ class Dashboard(private val svc: CameraService) {
             "rotate" -> o.put("rotation", svc.rotateQuarter())
             "autorotate" -> { svc.settings.set("orientation", "auto"); svc.settingsChanged(setOf("orientation")) }
             "torch" -> o.put("ok", svc.setTorch(req.query["on"] == "1"))
-            "pause" -> svc.setPaused(true)
-            "resume" -> svc.setPaused(false)
+            "pause" -> { svc.setPaused(true); o.put("text", "⏸ ${svc.settings.str("cameraName")} is now OFF.") }
+            "resume" -> { svc.setPaused(false); o.put("text", "▶️ ${svc.settings.str("cameraName")} is back ON.") }
             "record" -> svc.recordNow(req.query["minutes"]?.toIntOrNull() ?: 5)
             "stoprecord" -> svc.recordNow(0)
             "mode" -> {
@@ -222,6 +225,16 @@ class Dashboard(private val svc: CameraService) {
             }
             "uploadnow" -> svc.uploader.kick()
             "restart" -> svc.bindCamera()
+            "secure" -> {
+                val on = req.query["on"] == "1"
+                svc.settings.set("secureMode", on)
+                svc.log(if (on) "Secure mode on: motion alerts will be sent" else "Secure mode off")
+                o.put("secureMode", on).put("text", if (on) "🛡 Secure mode is ON for ${svc.settings.str("cameraName")}. I'll message you on every motion." else "🛡 Secure mode is OFF for ${svc.settings.str("cameraName")}.")
+            }
+            "testwebhook" -> {
+                val err = svc.notifier.test()
+                o.put("ok", err == null).put("message", err ?: "Sent. Check WhatsApp (or n8n's executions).")
+            }
             "checkupdate" -> svc.updater.checkAsync(install = false)
             "installupdate" -> svc.updater.checkAsync(install = true)
             "removeowner" -> {
