@@ -173,6 +173,10 @@ Each phone runs Sehra Cam with its own name (*Camera 1*, *Camera 2*, ...) and lo
 
 To see them all at once, open any one camera's dashboard, go to *Settings → Cameras*, and add the others (cameras on the same Wi-Fi show up there to click). They then appear side by side under **All cameras** at the top. That phone fetches the other pictures for you, so you only sign in once.
 
+## Zoom
+
+Under the live view there's a zoom slider, and **+** and **−** buttons on the picture. You can also scroll the mouse wheel over the picture, or pinch with two fingers on a phone. Double-click the picture to go back to the full view. This is the camera's own zoom, so you see real detail, not a blown-up picture. Recordings are zoomed too while it's on, so the camera goes back to the full view by itself 10 minutes after you last zoomed.
+
 ## Webcam for Google Meet and OBS
 
 The dashboard has a clean view with nothing drawn on it, at `http://<phone-ip>:8080/webcam`. It runs smoother (25 frames a second by default) while it's open.
@@ -200,6 +204,7 @@ What you get:
 | `cam off` / `cam on` | Stops or starts the camera |
 | `secure on` / `secure off` | Intruder alerts with a picture on every motion (at most one a minute by default) |
 | `snap` | Sends a picture right now |
+| `zoom 3` / `zoom out` | Zooms the camera in 3× (any number up to what the camera allows) and sends a picture, or goes back to the full view |
 | `help` | The list of commands |
 
 With more cameras, add the number: `snap 2`, `cam off 1`. Without a number, it goes to every camera.

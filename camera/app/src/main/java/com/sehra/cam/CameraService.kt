@@ -422,6 +422,7 @@ class CameraService : LifecycleService() {
         override fun run() {
             try {
                 checkHeat()
+                checkZoomTimeout()
                 evaluateRecording()
             } catch (e: Exception) {
                 Log.w(TAG, "tick", e)
@@ -507,6 +508,32 @@ class CameraService : LifecycleService() {
         settings.set("lens", if (settings.str("lens") == "front") "back" else "front")
         main.post { bindCamera() }
         return settings.str("lens")
+    }
+
+    @Volatile private var zoomChangedAt = 0L
+
+    /** Real camera zoom (sharper than zooming the picture in the browser). Also applies to recordings. */
+    fun setZoom(ratio: Float): Float {
+        val cam = camera ?: return 1f
+        val zs = cam.cameraInfo.zoomState.value ?: return 1f
+        val r = ratio.coerceIn(zs.minZoomRatio, zs.maxZoomRatio)
+        cam.cameraControl.setZoomRatio(r)
+        zoomChangedAt = SystemClock.elapsedRealtime()
+        return r
+    }
+
+    fun zoomInfo(): Triple<Float, Float, Float> {
+        val zs = camera?.cameraInfo?.zoomState?.value ?: return Triple(1f, 1f, 1f)
+        return Triple(zs.zoomRatio, zs.minZoomRatio, zs.maxZoomRatio)
+    }
+
+    /** Go back to the full view 10 minutes after the last zoom, so the camera isn't left zoomed in by accident. */
+    private fun checkZoomTimeout() {
+        val (z, min, _) = zoomInfo()
+        if (z > min + 0.01f && SystemClock.elapsedRealtime() - zoomChangedAt > 10 * 60_000L) {
+            camera?.cameraControl?.setZoomRatio(min)
+            log("Zoom back to the full view")
+        }
     }
 
     fun setTorch(on: Boolean): Boolean {
@@ -677,6 +704,7 @@ class CameraService : LifecycleService() {
             put("orientation", settings.str("orientation"))
             put("rotation", surfaceToDegrees(effectiveRotation()))
             put("torch", torchOn)
+            zoomInfo().let { (z, min, max) -> put("zoom", z.toDouble()); put("minZoom", min.toDouble()); put("maxZoom", max.toDouble()) }
             put("hasFlash", camera?.cameraInfo?.hasFlashUnit() ?: false)
             put("canRecord", videoCapture != null)
             put("recording", recording != null)

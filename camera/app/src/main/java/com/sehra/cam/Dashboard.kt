@@ -209,6 +209,7 @@ class Dashboard(private val svc: CameraService) {
         when (req.query["do"]) {
             "switch" -> o.put("lens", svc.switchLens())
             "rotate" -> o.put("rotation", svc.rotateQuarter())
+            "zoom" -> o.put("zoom", svc.setZoom(req.query["ratio"]?.toFloatOrNull() ?: 1f).toDouble())
             "autorotate" -> { svc.settings.set("orientation", "auto"); svc.settingsChanged(setOf("orientation")) }
             "torch" -> o.put("ok", svc.setTorch(req.query["on"] == "1"))
             "pause" -> { svc.setPaused(true); o.put("text", "⏸ ${svc.settings.str("cameraName")} is now OFF.") }

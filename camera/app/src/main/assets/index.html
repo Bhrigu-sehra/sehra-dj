@@ -61,6 +61,13 @@
   .viewer .close { position: absolute; top: calc(10px + env(safe-area-inset-top, 0px)); right: 10px; display: none; }
   .viewer.fs .close { display: block; }
 
+  .zoom { position: absolute; right: 10px; bottom: 10px; display: flex; align-items: center; gap: 4px; background: rgba(0,0,0,.5); border-radius: 99px; padding: 4px; }
+  .zoom button { width: 40px; height: 40px; padding: 0; border-radius: 50%; font-size: 22px; line-height: 1; background: rgba(255,255,255,.12); border: 0; }
+  .zoom span { min-width: 46px; text-align: center; font-size: 14px; font-variant-numeric: tabular-nums; }
+  .zoomrow { display: flex; align-items: center; gap: 12px; margin-top: 10px; }
+  .zoomrow input[type=range] { flex: 1; max-width: none; padding: 0; border: 0; background: transparent; -webkit-appearance: auto; appearance: auto; accent-color: var(--accent); height: 30px; }
+  .zoomrow button { padding: 8px 12px; font-size: 14px; }
+  .viewer { touch-action: pan-y; }
   .controls { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
   button, .btn { font: inherit; border: 1px solid var(--line); background: var(--panel2); color: var(--text); border-radius: 12px;
     padding: 11px 12px; cursor: pointer; text-align: center; text-decoration: none; transition: background .15s, border-color .15s; -webkit-appearance: none; appearance: none; }
@@ -131,6 +138,7 @@
     main { padding: 0 0 calc(24px + env(safe-area-inset-bottom, 0px)); gap: 14px; }
     main > section:first-child { padding: 0; }
     .viewer { border-radius: 0; }
+    .zoomrow { padding: 0 12px; }
     .controls { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; padding: 0 10px; margin-top: 10px; }
     .controls button, .controls .btn { padding: 10px 2px; font-size: 11.5px; border-radius: 12px; }
     .side, .wide { padding: 0 12px; }
@@ -200,6 +208,16 @@
       <img id="live" alt="">
       <div class="msg" id="viewmsg">Starting the live view…</div>
       <button class="close iconbtn" onclick="fullscreen(false)">Close</button>
+      <div class="zoom" id="zoomBox">
+        <button onclick="zoomStep(-1)" aria-label="Zoom out">−</button>
+        <span id="zoomVal">1.0×</span>
+        <button onclick="zoomStep(1)" aria-label="Zoom in">+</button>
+      </div>
+    </div>
+    <div class="zoomrow">
+      <span class="note">Zoom</span>
+      <input type="range" id="zoomSlider" min="1" max="8" step="0.1" value="1">
+      <button onclick="setZoom(minZoom)">Full view</button>
     </div>
     <div class="controls">
       <button class="primary" onclick="act('switch')"><span class="ic">⟲</span>Switch</button>
@@ -556,6 +574,12 @@ async function refresh() {
   $('recBtn').textContent = manual ? '■ Stop recording (' + Math.ceil(s.manualRecordSecondsLeft / 60) + ' min left)' : '● Record 5 minutes now';
   $('recBtn').className = manual ? 'danger' : '';
   $('recBtn').disabled = !s.canRecord;
+  minZoom = s.minZoom || 1; maxZoom = s.maxZoom || 1;
+  const zs = $('zoomSlider'); zs.min = minZoom; zs.max = maxZoom;
+  if (!zoomBusy && performance.now() - zoomTouched > 2000) { curZoom = s.zoom || 1; zs.value = curZoom; }
+  $('zoomVal').textContent = curZoom.toFixed(1) + '×';
+  $('zoomBox').hidden = maxZoom <= minZoom + 0.01;
+  zs.parentElement.hidden = maxZoom <= minZoom + 0.01;
   $('rotBtn').lastElementChild.textContent = 'Rotate · ' + (s.orientation === 'auto' ? 'auto' : s.rotation + '°');
   $('torchBtn').lastElementChild.textContent = s.torch ? 'Light on' : 'Light';
   $('torchBtn').classList.toggle('on', !!s.torch);
@@ -688,6 +712,31 @@ async function save() {
 }
 async function testNas() { await save(); toast('Testing the NAS…'); const r = await act('testnas'); if (r) toast(r.message); }
 function setMode(m) { act('mode', '&mode=' + m).then(() => loadSettings()); }
+/* ---------- zoom (real camera zoom, so zooming in shows more detail) ---------- */
+let curZoom = 1, minZoom = 1, maxZoom = 1, zoomBusy = false, zoomQueued = null, zoomTouched = 0;
+async function setZoom(r) {
+  r = Math.max(minZoom, Math.min(maxZoom, Math.round(r * 10) / 10));
+  curZoom = r; zoomTouched = performance.now();
+  $('zoomVal').textContent = r.toFixed(1) + '×'; $('zoomSlider').value = r;
+  if (zoomBusy) { zoomQueued = r; return; }
+  zoomBusy = true;
+  try { await post('/api/action?do=zoom&ratio=' + r); } catch (e) {}
+  zoomBusy = false;
+  if (zoomQueued !== null) { const q = zoomQueued; zoomQueued = null; setZoom(q); }
+}
+function zoomStep(d) { setZoom(curZoom * (d > 0 ? 1.4 : 1 / 1.4)); }
+$('zoomSlider').oninput = e => setZoom(parseFloat(e.target.value));
+// Mouse wheel over the picture
+$('viewer').addEventListener('wheel', e => { e.preventDefault(); setZoom(curZoom * (e.deltaY < 0 ? 1.15 : 1 / 1.15)); }, { passive: false });
+// Pinch with two fingers on a phone
+let pinchStart = 0, pinchZoom = 1;
+const dist = t => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+$('viewer').addEventListener('touchstart', e => { if (e.touches.length === 2) { pinchStart = dist(e.touches); pinchZoom = curZoom; } }, { passive: true });
+$('viewer').addEventListener('touchmove', e => { if (e.touches.length === 2 && pinchStart) { e.preventDefault(); setZoom(pinchZoom * dist(e.touches) / pinchStart); } }, { passive: false });
+$('viewer').addEventListener('touchend', e => { if (e.touches.length < 2) pinchStart = 0; });
+// Double click / double tap: back to the full view
+$('viewer').addEventListener('dblclick', () => setZoom(minZoom));
+
 function toggleTorch() { act('torch', '&on=' + (status.torch ? 0 : 1)); }
 function togglePause() { act(status.paused ? 'resume' : 'pause').then(() => setTimeout(startLive, 1500)); }
 function toggleRecord() { status.manualRecordSecondsLeft > 0 ? act('stoprecord') : act('record', '&minutes=5'); }
