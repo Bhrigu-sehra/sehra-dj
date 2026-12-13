@@ -67,7 +67,7 @@ class NasUploader(private val settings: Settings, private val recordingsDir: Fil
         val host = clean(settings.str("nasHost")).removePrefix("smb://")
         val share = clean(settings.str("nasShare"))
         val folder = clean(settings.str("nasFolder"))
-        val cam = settings.str("cameraName").ifBlank { "PhoneCam" }.replace(Regex("[\\\\/:*?\"<>|]"), "_")
+        val cam = settings.str("cameraName").replace(Regex("[\\\\/:*?\"<>|]"), "").trim().ifEmpty { "Camera 1" }
         val parts = listOf(share, folder, cam).filter { it.isNotEmpty() }
         return "smb://$host/" + parts.joinToString("/") + "/"
     }

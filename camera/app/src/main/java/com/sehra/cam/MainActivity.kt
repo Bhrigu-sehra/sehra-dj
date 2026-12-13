@@ -156,7 +156,8 @@ class MainActivity : AppCompatActivity() {
             var seq = -1L
             var lastUi = 0L
             while (visible) {
-                val f = FrameHub.waitNext(seq, 2000) ?: run {
+                FrameHub.stamped.lastWanted = System.currentTimeMillis()
+                val f = FrameHub.stamped.waitNext(seq, 2000) ?: run {
                     main.post { if (visible) updateUi() }
                     null
                 } ?: continue

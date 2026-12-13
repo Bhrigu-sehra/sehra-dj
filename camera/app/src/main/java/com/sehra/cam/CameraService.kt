@@ -15,6 +15,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.RectF
 import android.net.wifi.WifiManager
 import android.os.BatteryManager
 import android.os.Build
@@ -79,6 +80,10 @@ class CameraService : LifecycleService() {
         private set
     lateinit var auth: Auth
         private set
+    lateinit var updater: Updater
+        private set
+    lateinit var peers: Peers
+        private set
     private val main = Handler(Looper.getMainLooper())
     private val analysisExec = Executors.newSingleThreadExecutor()
     private lateinit var server: HttpServer
@@ -116,9 +121,11 @@ class CameraService : LifecycleService() {
 
     private val tsPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
-        setShadowLayer(3f, 1f, 1f, Color.BLACK)
+        typeface = android.graphics.Typeface.create(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD)
     }
-    private val fileTime = SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.US)
+    private val boxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(120, 0, 0, 0) }
+    private val recPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(255, 77, 94) }
+    private val fileTime = SimpleDateFormat("yyyy-MM-dd HH-mm-ss", Locale.US)
     private val stampTime = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
 
     override fun onCreate() {
@@ -126,6 +133,8 @@ class CameraService : LifecycleService() {
         instance = this
         settings = Settings(this)
         auth = Auth(this)
+        updater = Updater(this)
+        peers = Peers(this)
         recordingsDir = File(getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: filesDir, "recordings").apply { mkdirs() }
         uploader = NasUploader(settings, recordingsDir)
         dashboard = Dashboard(this)
@@ -133,6 +142,8 @@ class CameraService : LifecycleService() {
         goForeground()
         acquireLocks()
         server.start()
+        peers.start()
+        grantOwnPermissions()
         bindCamera()
         main.post(tick)
         log("Camera service started")
@@ -153,6 +164,8 @@ class CameraService : LifecycleService() {
         stopSegment()
         provider?.unbindAll()
         server.stop()
+        peers.stop()
+        updater.shutdown()
         uploader.shutdown()
         analysisExec.shutdown()
         wakeLock?.let { if (it.isHeld) it.release() }
@@ -281,9 +294,22 @@ class CameraService : LifecycleService() {
     private fun analyze(image: ImageProxy) {
         try {
             val now = SystemClock.elapsedRealtime()
-            val minGap = 1000L / settings.num("streamFps").coerceAtLeast(1)
-            if (now - lastFrameAt < minGap) return
+            // Webcam use (Meet, OBS) wants smooth video, so speed up while someone watches the clean feed.
+            // Save power: nobody watching means no JPEG work at all, only a few motion checks a second.
+            val wantClean = FrameHub.cleanWanted()
+            val wantStamped = FrameHub.stampedWanted()
+            val watching = wantClean || wantStamped
+            val needMotion = settings.str("recordMode") == "motion"
+            val fps = when {
+                wantClean -> maxOf(settings.num("streamFps"), settings.num("webcamFps"))
+                watching -> settings.num("streamFps")
+                needMotion -> 3
+                else -> 1
+            }
+            val minGap = 1000L / fps.coerceAtLeast(1)
+            if (now - lastFrameAt < minGap - 5) return
             lastFrameAt = now
+            if (!watching && !needMotion) return
             var bmp = image.toBitmap()
             if (now - lastMotionCheck >= 300) {
                 lastMotionCheck = now
@@ -292,21 +318,48 @@ class CameraService : LifecycleService() {
                     lastMotionAt = now
                 }
             }
-            if (settings.bool("timestamp")) {
-                if (!bmp.isMutable) bmp = bmp.copy(Bitmap.Config.ARGB_8888, true)
-                val c = Canvas(bmp)
-                tsPaint.textSize = bmp.height / 24f
-                val label = "${settings.str("cameraName")}  ${stampTime.format(Date())}" + if (recording != null) "  ● REC" else ""
-                c.drawText(label, bmp.height / 40f, bmp.height - bmp.height / 30f, tsPaint)
+            if (!watching) return
+            val quality = settings.num("jpegQuality")
+            val stamp = settings.bool("timestamp")
+            if (wantClean || (!stamp && wantStamped)) {
+                val clean = encode(bmp, quality)
+                FrameHub.clean.publish(clean)
+                if (!stamp) FrameHub.stamped.publish(clean)
             }
-            val out = ByteArrayOutputStream(128 * 1024)
-            bmp.compress(Bitmap.CompressFormat.JPEG, settings.num("jpegQuality"), out)
-            FrameHub.publish(out.toByteArray())
+            if (stamp && wantStamped) {
+                if (!bmp.isMutable) bmp = bmp.copy(Bitmap.Config.ARGB_8888, true)
+                drawStamp(bmp)
+                FrameHub.stamped.publish(encode(bmp, quality))
+            }
         } catch (e: Exception) {
             Log.w(TAG, "frame failed", e)
         } finally {
             image.close()
         }
+    }
+
+    private fun encode(bmp: Bitmap, quality: Int): ByteArray {
+        val out = ByteArrayOutputStream(128 * 1024)
+        bmp.compress(Bitmap.CompressFormat.JPEG, quality, out)
+        return out.toByteArray()
+    }
+
+    /** Small label in the top-left corner: camera name, date and time, and a red dot while recording. */
+    private fun drawStamp(bmp: Bitmap) {
+        val c = Canvas(bmp)
+        val size = bmp.height / 30f
+        tsPaint.textSize = size
+        tsPaint.clearShadowLayer()
+        val label = "${settings.str("cameraName")}  ·  ${stampTime.format(Date())}"
+        val pad = size * 0.55f
+        val dot = if (recording != null) size * 1.1f else 0f
+        val w = tsPaint.measureText(label) + pad * 2 + dot
+        val h = size + pad * 1.4f
+        val x = size * 0.8f
+        val y = size * 0.8f
+        c.drawRoundRect(RectF(x, y, x + w, y + h), h / 2, h / 2, boxPaint)
+        if (dot > 0) c.drawCircle(x + pad + size * 0.35f, y + h / 2, size * 0.3f, recPaint)
+        c.drawText(label, x + pad + dot, y + h / 2 + size * 0.36f, tsPaint)
     }
 
     // ---------------------------------------------------------------- recording
@@ -348,7 +401,7 @@ class CameraService : LifecycleService() {
     private fun startSegment() {
         val vc = videoCapture ?: return
         if (recordingsDir.usableSpace < 300L * 1024 * 1024) trimStorage(force = true)
-        val name = "${settings.str("cameraName").replace(Regex("[^A-Za-z0-9_-]"), "")}_${fileTime.format(Date())}.mp4"
+        val name = "${safeName()} ${fileTime.format(Date())}.mp4"
         val file = File(recordingsDir, name)
         var pending = vc.output.prepareRecording(this, FileOutputOptions.Builder(file).build())
         if (settings.bool("recordAudio") && hasPermission(Manifest.permission.RECORD_AUDIO)) pending = pending.withAudioEnabled()
@@ -429,12 +482,29 @@ class CameraService : LifecycleService() {
         main.post { evaluateRecording() }
     }
 
+    /** As device owner the app can grant its own permissions, so nobody has to click "Allow". */
+    private fun grantOwnPermissions() {
+        if (!Updater.isDeviceOwner(this)) return
+        val dpm = getSystemService(android.app.admin.DevicePolicyManager::class.java)
+        for (p in listOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)) {
+            try {
+                dpm.setPermissionGrantState(Updater.admin(this), packageName, p, android.app.admin.DevicePolicyManager.PERMISSION_GRANT_STATE_GRANTED)
+            } catch (e: Exception) {
+                Log.w(TAG, "grant $p failed", e)
+            }
+        }
+    }
+
     fun settingsChanged(keys: Set<String>) {
+        if ("cameraName" in keys) peers.rename()
         val rebind = setOf("lens", "rotation", "streamWidth", "videoQuality", "videoBitrateMbps")
         if (keys.any { it in rebind }) main.post { bindCamera() }
         if (keys.any { it.startsWith("nas") }) uploader.kick()
         if ("recordAudio" in keys || "segmentMinutes" in keys) main.post { stopSegment() }
     }
+
+    /** Camera name made safe for file and folder names, e.g. "Camera 1". */
+    fun safeName(): String = settings.str("cameraName").replace(Regex("[\\\\/:*?\"<>|]"), "").trim().ifEmpty { "Camera 1" }
 
     fun log(msg: String) {
         synchronized(events) {
@@ -467,7 +537,7 @@ class CameraService : LifecycleService() {
             put("motionNow", lastMotionAt > 0 && now - lastMotionAt < 3000)
             put("motionScore", motion.lastScore)
             put("secondsSinceMotion", if (lastMotionAt == 0L) -1 else (now - lastMotionAt) / 1000)
-            put("viewers", FrameHub.streamClients)
+            put("viewers", FrameHub.totalClients)
             put("addresses", JSONArray(NetUtil.addresses()))
             put("port", PORT)
             put("battery", level)
@@ -481,6 +551,11 @@ class CameraService : LifecycleService() {
             put("nasUploading", uploader.currentFile ?: JSONObject.NULL)
             put("nasUploaded", uploader.uploadedCount)
             put("nasError", uploader.lastError ?: JSONObject.NULL)
+            put("build", updater.currentBuild)
+            put("latestBuild", updater.latestBuild)
+            put("updateAvailable", updater.updateAvailable)
+            put("updateState", updater.state)
+            put("deviceOwner", Updater.isDeviceOwner(this@CameraService))
             put("events", JSONArray(synchronized(events) { events.toList() }))
         }
     }

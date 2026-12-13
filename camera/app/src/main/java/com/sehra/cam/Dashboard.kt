@@ -9,6 +9,7 @@ import java.net.SocketException
 class Dashboard(private val svc: CameraService) {
 
     private val page: ByteArray by lazy { svc.assets.open("index.html").use { it.readBytes() } }
+    private val webcamPage: ByteArray by lazy { svc.assets.open("webcam.html").use { it.readBytes() } }
 
     fun handle(req: HttpServer.Request, res: HttpServer.Response) {
         val auth = svc.auth
@@ -32,7 +33,12 @@ class Dashboard(private val svc: CameraService) {
             return
         }
         when {
-            req.path == "/stream.mjpeg" || req.path == "/video" || req.path == "/mjpeg" -> stream(res)
+            req.path == "/stream.mjpeg" || req.path == "/video" || req.path == "/mjpeg" -> stream(req, res)
+            req.path == "/webcam" -> res.send(200, "text/html; charset=utf-8", webcamPage)
+            req.path == "/api/recordings/delete" && req.method == "POST" -> bulkDelete(req, res)
+            req.path == "/api/peers" && req.method == "GET" -> res.json(JSONObject().put("cameras", svc.peers.list()).put("found", svc.peers.discoveredJson()).toString())
+            req.path == "/api/peers" && req.method == "POST" -> addPeer(req, res)
+            req.path.startsWith("/api/peers/") -> peerRequest(req, res)
             req.path == "/snapshot.jpg" || req.path == "/shot.jpg" -> snapshot(req, res)
             req.path == "/api/status" -> res.json(svc.status().toString())
             req.path == "/api/settings" && req.method == "GET" -> res.json(svc.settings.toJson().put("loginUser", auth.user).toString())
@@ -65,6 +71,10 @@ class Dashboard(private val svc: CameraService) {
         val pass = b.optString("password")
         validNew(user, pass)?.let { return res.json(JSONObject().put("ok", false).put("message", it).toString(), 400) }
         svc.auth.setCredentials(user, pass)
+        b.optString("cameraName").trim().takeIf { it.isNotEmpty() }?.let {
+            svc.settings.set("cameraName", it)
+            svc.settingsChanged(setOf("cameraName"))
+        }
         svc.log("Dashboard login created for $user")
         val token = svc.auth.login(user, pass)!!
         res.send(200, "application/json", "{\"ok\":true}".toByteArray(), mapOf("Set-Cookie" to sessionCookie(token)))
@@ -94,14 +104,21 @@ class Dashboard(private val svc: CameraService) {
         res.send(200, "application/json", "{\"ok\":true}".toByteArray(), mapOf("Set-Cookie" to sessionCookie(token)))
     }
 
-    private fun stream(res: HttpServer.Response) {
+    private fun stream(req: HttpServer.Request, res: HttpServer.Response) {
+        val ch = FrameHub.channel(req.query["clean"] == "1")
         val boundary = "sehracamframe"
         res.headers(200, "multipart/x-mixed-replace; boundary=$boundary")
-        FrameHub.streamClients++
+        ch.clients++
         try {
             var seq = -1L
+            var idle = 0
             while (true) {
-                val next = FrameHub.waitNext(seq, 5000) ?: continue
+                val next = ch.waitNext(seq, 5000)
+                if (next == null) {
+                    if (++idle > 60) break // nothing for 5 minutes, let the viewer reconnect
+                    continue
+                }
+                idle = 0
                 seq = next.first
                 val jpeg = next.second
                 res.out.write("--$boundary\r\nContent-Type: image/jpeg\r\nContent-Length: ${jpeg.size}\r\n\r\n".toByteArray())
@@ -112,19 +129,69 @@ class Dashboard(private val svc: CameraService) {
         } catch (_: SocketException) {
         } catch (_: java.io.IOException) {
         } finally {
-            FrameHub.streamClients--
+            ch.clients--
         }
     }
 
     private fun snapshot(req: HttpServer.Request, res: HttpServer.Response) {
-        val frame = FrameHub.current() ?: FrameHub.waitNext(-1, 3000)
+        val clean = req.query["clean"] == "1"
+        val ch = FrameHub.channel(clean)
+        // Pictures are only made while someone wants them, so after a quiet spell wait for a fresh frame.
+        val fresh = if (clean) FrameHub.cleanWanted() else FrameHub.stampedWanted()
+        ch.lastWanted = System.currentTimeMillis()
+        val cur = ch.current()
+        val frame = (if (fresh) cur else null) ?: ch.waitNext(cur?.first ?: -1, 3000)
         if (frame == null) {
             res.text(503, "No picture yet, the camera is off or starting.")
             return
         }
         val extra = if (req.query.containsKey("download"))
-            mapOf("Content-Disposition" to "attachment; filename=\"snapshot.jpg\"") else emptyMap()
+            mapOf("Content-Disposition" to "attachment; filename=\"${svc.safeName()} snapshot.jpg\"") else emptyMap()
         res.send(200, "image/jpeg", frame.second, extra)
+    }
+
+    private fun bulkDelete(req: HttpServer.Request, res: HttpServer.Response) {
+        val b = body(req)
+        val names = b.optJSONArray("names") ?: JSONArray()
+        val all = b.optBoolean("all")
+        var count = 0
+        val files = svc.recordingsDir.listFiles { f -> f.name.endsWith(".mp4") } ?: emptyArray()
+        val wanted = (0 until names.length()).map { names.getString(it) }.toSet()
+        for (f in files) {
+            if (!all && f.name !in wanted) continue
+            if (f == svc.uploader.activeRecording) continue
+            if (f.delete()) count++
+            File(f.path + ".uploaded").delete()
+        }
+        if (count > 0) svc.log("Deleted $count clip(s) from the phone")
+        res.json(JSONObject().put("ok", true).put("deleted", count).toString())
+    }
+
+    private fun addPeer(req: HttpServer.Request, res: HttpServer.Response) {
+        val b = body(req)
+        val err = svc.peers.add(b.optString("address"), b.optString("user"), b.optString("password"))
+        res.json(JSONObject().put("ok", err == null).put("message", err ?: "Camera added").toString())
+    }
+
+    /** /api/peers/<id>/snapshot.jpg  and  DELETE-ish /api/peers/<id>?remove=1 */
+    private fun peerRequest(req: HttpServer.Request, res: HttpServer.Response) {
+        val rest = req.path.removePrefix("/api/peers/")
+        val id = rest.substringBefore('/')
+        val what = rest.substringAfter('/', "")
+        if (req.query["remove"] == "1") {
+            svc.peers.remove(id)
+            return res.json("{\"ok\":true}")
+        }
+        val p = svc.peers.get(id) ?: return res.text(404, "No such camera")
+        try {
+            when (what) {
+                "snapshot.jpg" -> res.send(200, "image/jpeg", svc.peers.get(p, "/snapshot.jpg"))
+                "status" -> res.json(svc.peers.get(p, "/api/status").decodeToString())
+                else -> res.text(404, "Not found")
+            }
+        } catch (e: Exception) {
+            res.text(503, e.message ?: "Camera not reachable")
+        }
     }
 
     private fun saveSettings(req: HttpServer.Request, res: HttpServer.Response) {
@@ -153,6 +220,14 @@ class Dashboard(private val svc: CameraService) {
             }
             "uploadnow" -> svc.uploader.kick()
             "restart" -> svc.bindCamera()
+            "checkupdate" -> svc.updater.checkAsync(install = false)
+            "installupdate" -> svc.updater.checkAsync(install = true)
+            "removeowner" -> {
+                if (Updater.isDeviceOwner(svc)) {
+                    svc.getSystemService(android.app.admin.DevicePolicyManager::class.java).clearDeviceOwnerApp(svc.packageName)
+                    svc.log("Sehra Cam is no longer the device owner")
+                }
+            }
             else -> o.put("ok", false).put("message", "Unknown action")
         }
         res.json(o.toString())

@@ -90,6 +90,19 @@
   .file .meta { color: var(--muted); font-size: 13px; white-space: nowrap; }
   .file a { color: #9fb6ff; text-decoration: none; white-space: nowrap; }
 
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+  .tile { position: relative; background: #000; border-radius: 12px; overflow: hidden; aspect-ratio: 16 / 9; display: block; color: inherit; text-decoration: none; }
+  .tile img { width: 100%; height: 100%; object-fit: contain; display: block; }
+  .tile .lbl { position: absolute; left: 8px; bottom: 8px; background: rgba(0,0,0,.55); padding: 3px 10px; border-radius: 99px; font-size: 13px; }
+  .tile .off { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--muted); }
+  .file input[type=checkbox] { width: 22px; height: 22px; border-radius: 6px; flex: none; }
+  .file input[type=checkbox]::after { display: none; }
+  .file input[type=checkbox]:checked { background: var(--accent); }
+  .file input[type=checkbox]:checked::before { content: "✓"; color: #fff; position: absolute; inset: 0; display: grid; place-items: center; font-size: 14px; }
+  .bulk { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 6px 0 4px; }
+  .bulk button { padding: 8px 12px; font-size: 14px; }
+  .found { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+  .found button { padding: 6px 12px; font-size: 14px; }
   details { border-top: 1px solid var(--line); padding: 10px 0; }
   details:first-of-type { border-top: 0; }
   summary { cursor: pointer; font-weight: 600; padding: 6px 0; list-style-position: inside; }
@@ -128,7 +141,9 @@
     input, select { max-width: none; }
     .row button { flex: 1 1 100%; }
     .file { flex-wrap: wrap; }
-    .file .name { flex-basis: 100%; white-space: normal; word-break: break-all; }
+    .file .name { flex-basis: calc(100% - 40px); white-space: normal; word-break: break-all; }
+    .grid { grid-template-columns: 1fr 1fr; gap: 8px; }
+    .bulk button { flex: 1; }
   }
 </style>
 </head>
@@ -140,6 +155,8 @@
     <div class="logo"><svg width="26" height="26" viewBox="0 0 24 24" fill="#fff"><path d="M17 10.5V7c0-.55-.45-1-1-1H4c-.55 0-1 .45-1 1v10c0 .55.45 1 1 1h12c.55 0 1-.45 1-1v-3.5l4 4v-11l-4 4z"/></svg></div>
     <h1>Set up your login</h1>
     <p>Pick the user name and password you'll use to open this camera from now on. Only you will be able to see it.</p>
+    <label for="scam">Name for this camera</label>
+    <input id="scam" value="Camera 1" required>
     <label for="su">User name</label>
     <input id="su" autocomplete="username" autocapitalize="none" autocorrect="off" required>
     <label for="sp">Password (at least 6 characters)</label>
@@ -219,10 +236,22 @@
     </div>
   </aside>
 
+  <section class="wide" id="allCams" hidden>
+    <div class="card">
+      <h2>All cameras</h2>
+      <div class="grid" id="camGrid"></div>
+    </div>
+  </section>
+
   <section class="wide">
     <div class="card">
       <h2>Recordings still on the phone</h2>
       <div class="note" id="recNote"></div>
+      <div class="bulk" id="bulkBar" hidden>
+        <button onclick="selectAll(true)">Select all</button>
+        <button onclick="selectAll(false)">Select none</button>
+        <button class="danger" id="delSel" onclick="deleteSelected()">Delete selected</button>
+      </div>
       <div class="files" id="recList"></div>
     </div>
   </section>
@@ -295,6 +324,48 @@
         <div class="row"><button class="primary" onclick="save()">Save</button></div>
       </details>
       <details>
+        <summary>Cameras (add more phones)</summary>
+        <p class="note">Each phone runs Sehra Cam with its own login. Add the others here and they show up together under <b>All cameras</b> at the top.</p>
+        <div class="note" id="foundNote"></div>
+        <div class="found" id="foundList"></div>
+        <div class="files" id="peerList" style="margin-top:8px"></div>
+        <div class="form">
+          <label>Camera address<small>Like 192.168.29.90 (shown on that phone and in its dashboard)</small></label>
+          <input id="pAddr" placeholder="192.168.29.90" autocapitalize="none" autocorrect="off">
+          <label>Its user name</label>
+          <input id="pUser" autocomplete="off" autocapitalize="none" autocorrect="off">
+          <label>Its password</label>
+          <input id="pPass" type="password" autocomplete="new-password">
+        </div>
+        <div class="row"><button class="primary" onclick="addPeer()">Add camera</button></div>
+      </details>
+      <details>
+        <summary>Webcam for Google Meet and OBS</summary>
+        <p class="note">This page shows the camera with nothing drawn on it (no name or time), at up to the frame rate below:</p>
+        <p class="note"><code id="urlWebcam"></code></p>
+        <p class="note"><b>OBS:</b> Sources → + → <i>Browser</i>. Paste the link above with <code>?key=yourpassword</code> at the end, set width 1280 and height 720.<br>
+        <b>Google Meet, Zoom, Teams:</b> in OBS click <i>Start Virtual Camera</i>, then pick <i>OBS Virtual Camera</i> as the camera in the meeting. Sound still comes from your PC's microphone.</p>
+        <div class="form">
+          <label>Webcam frames per second<small>Used while the clean picture is being watched</small></label>
+          <input data-k="webcamFps" type="number" inputmode="numeric" min="5" max="30">
+        </div>
+        <div class="row"><a class="btn" id="openWebcam" target="_blank">Open webcam view</a><button class="primary" onclick="save()">Save</button></div>
+      </details>
+      <details>
+        <summary>Updates</summary>
+        <div class="stats" id="updStats" style="margin:10px 0"></div>
+        <div class="form">
+          <label>Update automatically<small>Checks every 6 hours. Installs by itself when the app is the phone's device owner, see the setup guide.</small></label>
+          <input type="checkbox" data-k="autoUpdate">
+        </div>
+        <div class="row">
+          <button class="primary" onclick="save()">Save</button>
+          <button onclick="act('checkupdate').then(()=>toast('Checking…'))">Check now</button>
+          <button id="installUpd" onclick="installUpdate()">Install update</button>
+          <button id="rmOwner" class="danger" hidden onclick="if(confirm('Stop being device owner? Updates will need a click on the phone again.')) act('removeowner')">Stop being device owner</button>
+        </div>
+      </details>
+      <details>
         <summary>Change login</summary>
         <div class="form">
           <label>User name</label>
@@ -352,7 +423,7 @@ async function boot() {
 async function doSetup(e) {
   e.preventDefault();
   if ($('sp').value !== $('sp2').value) { $('setupErr').textContent = 'The two passwords are different.'; return; }
-  const r = await post('/api/setup', { user: $('su').value, password: $('sp').value }).catch(() => ({ message: 'The phone did not answer.' }));
+  const r = await post('/api/setup', { user: $('su').value, password: $('sp').value, cameraName: $('scam').value }).catch(() => ({ message: 'The phone did not answer.' }));
   if (r.ok) startApp(); else $('setupErr').textContent = r.message || 'Something went wrong.';
 }
 async function doLogin(e) {
@@ -421,7 +492,8 @@ function startApp() {
   loadSettings().then(refresh);
   startLive();
   loadRecordings();
-  timers.push(setInterval(refresh, 1500), setInterval(loadRecordings, 15000));
+  loadPeers();
+  timers.push(setInterval(refresh, 1500), setInterval(loadRecordings, 15000), setInterval(loadPeers, 30000), setInterval(gridLoop, 1500));
 }
 function stopApp() { timers.forEach(clearInterval); timers = []; liveGen++; $('live').removeAttribute('src'); }
 
@@ -462,6 +534,13 @@ async function refresh() {
     <div><span>Sent to NAS</span>${s.nasUploaded} this session</div>
     <div class="full"><span>NAS</span>${esc(nas)}</div>`;
   $('log').textContent = (s.events || []).join('\n');
+  $('updStats').innerHTML = `
+    <div><span>This phone has</span>1.0.${s.build}</div>
+    <div><span>Newest</span>${s.latestBuild ? '1.0.' + s.latestBuild : 'not checked'}</div>
+    <div class="full"><span>Status</span>${esc(s.updateState)}</div>
+    <div class="full"><span>Silent updates</span>${s.deviceOwner ? 'On (device owner)' : 'Off. Updates need one click on the phone.'}</div>`;
+  $('installUpd').disabled = !s.updateAvailable;
+  $('rmOwner').hidden = !s.deviceOwner;
 }
 
 async function loadRecordings() {
@@ -470,12 +549,71 @@ async function loadRecordings() {
     $('recNote').textContent = list.length ? '' : (status.nasEnabled ? 'Nothing waiting. Clips go to the NAS as soon as they finish.' : 'No clips yet. Turn on recording above.');
     $('recList').innerHTML = list.slice(0, 200).map(f => {
       const u = '/recordings/' + encodeURIComponent(f.name);
-      return `<div class="file"><span class="name">${esc(f.name)}</span><span class="meta">${size(f.bytes)}${f.onNas ? ' · on NAS' : ''}</span>
+      return `<div class="file"><input type="checkbox" class="sel" value="${esc(f.name)}" ${selected.has(f.name) ? 'checked' : ''}><span class="name">${esc(f.name)}</span><span class="meta">${size(f.bytes)}${f.onNas ? ' · on NAS' : ''}</span>
         <a href="${u}" target="_blank">Play</a><a href="${u}?download=1">Download</a><a href="#" data-del="${esc(f.name)}">Delete</a></div>`;
     }).join('');
     $('recList').querySelectorAll('[data-del]').forEach(a => a.onclick = e => { e.preventDefault(); del(a.dataset.del); });
+    $('recList').querySelectorAll('.sel').forEach(c => c.onchange = () => { c.checked ? selected.add(c.value) : selected.delete(c.value); updBulk(); });
+    $('bulkBar').hidden = list.length < 2;
+    [...selected].forEach(n => { if (!list.some(f => f.name === n)) selected.delete(n); });
+    updBulk();
   } catch (e) {}
 }
+const selected = new Set();
+function updBulk() { $('delSel').textContent = selected.size ? 'Delete selected (' + selected.size + ')' : 'Delete selected'; $('delSel').disabled = !selected.size; }
+function selectAll(on) { document.querySelectorAll('#recList .sel').forEach(c => { c.checked = on; on ? selected.add(c.value) : selected.delete(c.value); }); updBulk(); }
+async function deleteSelected() {
+  if (!selected.size || !confirm('Delete ' + selected.size + ' clip(s) from the phone? Clips already on the NAS stay there.')) return;
+  const r = await post('/api/recordings/delete', { names: [...selected] }).catch(() => null);
+  selected.clear(); toast(r ? 'Deleted ' + r.deleted + ' clip(s)' : 'The phone did not answer'); loadRecordings(); refresh();
+}
+async function installUpdate() {
+  const r = await act('installupdate');
+  if (r) toast(status.deviceOwner ? 'Installing. The camera restarts in about a minute.' : 'Downloading. Then click Install on the phone.');
+}
+
+/* ---------- other cameras ---------- */
+let peers = [], peerTimer = null;
+async function loadPeers() {
+  try {
+    const r = await api('/api/peers');
+    peers = r.cameras || [];
+    $('peerList').innerHTML = peers.map(p => `<div class="file"><span class="name">${esc(p.name)}</span><span class="meta">${esc(p.address)}${p.error ? ' · ' + esc(p.error) : ''}</span>
+      <a href="http://${esc(p.address)}" target="_blank">Open</a><a href="#" data-rm="${esc(p.id)}">Remove</a></div>`).join('');
+    $('peerList').querySelectorAll('[data-rm]').forEach(a => a.onclick = async e => { e.preventDefault(); if (!confirm('Remove this camera from the list?')) return; await post('/api/peers/' + a.dataset.rm + '?remove=1'); loadPeers(); });
+    const found = r.found || [];
+    $('foundNote').textContent = found.length ? 'Found on your Wi-Fi (click to fill in):' : '';
+    $('foundList').innerHTML = found.map(f => `<button data-a="${esc(f.address)}">${esc(f.name)} · ${esc(f.address)}</button>`).join('');
+    $('foundList').querySelectorAll('button').forEach(b => b.onclick = () => { $('pAddr').value = b.dataset.a; $('pUser').focus(); });
+    buildGrid();
+  } catch (e) {}
+}
+function buildGrid() {
+  $('allCams').hidden = !peers.length;
+  if (!peers.length) return;
+  const tiles = [{ id: '', name: status.cameraName || 'This camera', href: '#' }].concat(peers.map(p => ({ id: p.id, name: p.name, href: 'http://' + p.address })));
+  $('camGrid').innerHTML = tiles.map(t => `<a class="tile" href="${esc(t.href)}" ${t.id ? 'target="_blank"' : ''}><img data-id="${esc(t.id)}" alt=""><span class="off">Loading…</span><span class="lbl">${esc(t.name)}</span></a>`).join('');
+}
+async function gridLoop() {
+  if (document.hidden || !peers.length) return;
+  for (const img of document.querySelectorAll('#camGrid img')) {
+    const id = img.dataset.id;
+    try {
+      const r = await fetch(id ? '/api/peers/' + id + '/snapshot.jpg' : '/snapshot.jpg', { credentials: 'same-origin', cache: 'no-store' });
+      if (!r.ok) throw 0;
+      const url = URL.createObjectURL(await r.blob());
+      const old = img.src; img.src = url; if (old.startsWith('blob:')) URL.revokeObjectURL(old);
+      img.nextElementSibling.hidden = true;
+    } catch (e) { img.nextElementSibling.hidden = false; img.nextElementSibling.textContent = 'Offline'; }
+  }
+}
+async function addPeer() {
+  toast('Checking that camera…');
+  const r = await post('/api/peers', { address: $('pAddr').value, user: $('pUser').value, password: $('pPass').value }).catch(() => ({ message: 'The phone did not answer.' }));
+  toast(r.message || (r.ok ? 'Camera added' : 'Could not add it'));
+  if (r.ok) { $('pAddr').value = ''; $('pPass').value = ''; loadPeers(); }
+}
+
 async function del(n) { if (!confirm('Delete ' + n + '?')) return; await fetch('/recordings/' + encodeURIComponent(n) + '?delete=1', { method: 'POST', credentials: 'same-origin' }); loadRecordings(); }
 
 async function loadSettings() {
@@ -487,6 +625,8 @@ async function loadSettings() {
   $('cpUser').value = settings.loginUser || '';
   $('urlStream').textContent = location.origin + '/stream.mjpeg';
   $('urlShot').textContent = location.origin + '/snapshot.jpg';
+  $('urlWebcam').textContent = location.origin + '/webcam';
+  $('openWebcam').href = '/webcam';
 }
 async function save() {
   const body = {};

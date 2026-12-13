@@ -12,7 +12,7 @@ You need the mouse only once, for the setup on the phone. After that you can unp
  │ Sehra Cam                  │ ─────────────▶ │ Your PC browser: dashboard  │
  │  - live view (port 8080)   │                │                             │
  │  - motion detection        │   clips (SMB)  │ /srv/cameras  (Samba share) │
- │  - records 5 min clips     │ ─────────────▶ │   └─ PhoneCam/2026-12-13/   │
+ │  - records 5 min clips     │ ─────────────▶ │   └─ Camera 1/2026-12-13/   │
  └────────────────────────────┘                │ Jellyfin library ◀──────────│
                                                └─────────────────────────────┘
 ```
@@ -96,7 +96,7 @@ Tip: in your router's settings, give the phone a fixed (reserved) IP address so 
 3. Click **Test NAS connection**. It should say *It works*.
 4. Pick a recording mode at the top right: **On motion** (default) or **Always**.
 
-Clips arrive as `/srv/cameras/PhoneCam/2026-12-13/PhoneCam_2026-12-13_18-05-00.mp4`. They're copied once each clip finishes, so the newest footage shows up a few minutes after it happens. Clips wait on the phone if the server is off and go across when it's back.
+Clips arrive as `/srv/cameras/Camera 1/2026-12-13/Camera 1 2026-12-13 18-05-00.mp4`. They're copied once each clip finishes, so the newest footage shows up a few minutes after it happens. Clips wait on the phone if the server is off and go across when it's back.
 
 ## Part 4 (optional): watch clips in Jellyfin
 
@@ -116,47 +116,42 @@ docker ps --format '{{.Names}}  {{.Image}}' | grep -i jellyfin
 
 Then in Jellyfin: *Dashboard → Libraries → Add Media Library*, type **Home Videos and Photos**, add that folder, save.
 
-## Part 5 (recommended): never touch the phone again
+## Part 5 (recommended): updates with zero clicks
 
-Plug the phone into the server's USB port instead of a wall charger. It charges from there, and the server can install updates, grant permissions, restart the app and even take a screenshot of the phone screen, all over the cable. You use the mouse one last time to switch this on.
+Sehra Cam checks GitHub for a new version every 6 hours. Android normally wants someone to click *Install* on the phone for that. The way around it is to make Sehra Cam the phone's **device owner**, a one-time step done from the server over Wi-Fi (no cable). After that, updates install by themselves, and the app also grants its own camera and microphone permissions.
 
-**On the phone, with the mouse (last time):**
+Without this step, the dashboard still shows *Update available* under *Settings → Updates*, and the install needs one mouse click on the phone.
 
-1. *Settings → About phone*, then click *MIUI version* 7 times until it says you're a developer.
-2. *Settings → Additional settings → Developer options*, then turn on **USB debugging** and **Install via USB**. MIUI may ask you to sign in to a Mi account for the second one.
-3. Plug the phone into the server with its USB cable. Unplug the mouse after the next step.
+**Before you start:** Android only allows this on a phone with no accounts on it.
+
+1. On the phone: *Settings → Accounts & sync*. Remove any Google and Mi accounts for now (you can add them back at the end).
+2. Also turn off *Second space* and *Dual apps* if you ever turned them on. MIUI counts them as extra users and Android refuses.
+
+**On the phone, with the mouse:**
+
+3. *Settings → About phone*, then click *MIUI version* 7 times until it says you're a developer.
+4. *Settings → Additional settings → Developer options*. Turn on **USB debugging** and **Wireless debugging**. If you see **USB debugging (Security settings)**, turn that on too. MIUI asks you to sign in to a Mi account for it, so sign in, switch it on, then remove the Mi account again.
+5. Click *Wireless debugging* (the words, not the switch), then **Pair device with pairing code**. Leave that screen open. It shows an address like `192.168.29.84:37145` and a 6-digit code.
 
 **On the server, over SSH:**
 
 ```bash
 sudo apt install -y adb
-sudo curl -fsSL -o /usr/local/bin/sehracam-phone.sh https://raw.githubusercontent.com/bhrigu-sehra/sehra-dj/claude/project-thread-tkcxx3/camera/tools/sehracam-phone.sh
-sudo chmod +x /usr/local/bin/sehracam-phone.sh
-sehracam-phone.sh status
+adb pair 192.168.29.84:37145 123456
 ```
 
-The phone now asks *Allow USB debugging?*. Tick **Always allow from this computer** and click **OK**. That's the last click. Run `sehracam-phone.sh status` again, and it should show the phone and the app version. Then:
+Use the address and code from the phone. Then look at the main *Wireless debugging* screen on the phone for the *IP address & port* (a different port), and run:
 
 ```bash
-sehracam-phone.sh setup
+adb connect 192.168.29.84:41023
+adb shell dpm set-device-owner com.sehra.cam/.AdminReceiver
 ```
 
-That grants the camera, microphone, autostart, "display over other apps" and battery permissions, and starts the camera.
+It should say `Success: Device owner set`. Turn *Wireless debugging* off again on the phone and add your accounts back if you want them. Under *Settings → Updates* the dashboard now shows *Silent updates: On*.
 
-**Automatic updates every night at 4:30 AM:** run `crontab -e` and add
+If `dpm` says *there are already some accounts* or *several users*, go back to steps 1 and 2. If it says *Unknown admin*, the phone has an old version of Sehra Cam, so update it first (`adb install -r SehraCam-1.0.x.apk` works while you're connected).
 
-```
-30 4 * * * /usr/local/bin/sehracam-phone.sh update >> $HOME/sehracam-update.log 2>&1
-```
-
-Other handy commands:
-
-| Command | What it does |
-| --- | --- |
-| `sehracam-phone.sh update` | Installs the newest Sehra Cam now, if there is one |
-| `sehracam-phone.sh restart` | Restarts the camera app |
-| `sehracam-phone.sh screenshot` | Saves what the phone screen shows to `~/sehracam-screen.png` |
-| `sehracam-phone.sh status` | Shows the phone, app version, battery and Wi-Fi address |
+To undo it (only needed if you ever want to uninstall Sehra Cam): *Settings → Updates → Stop being device owner* in the dashboard.
 
 ## Keeping the server from filling up
 
@@ -171,6 +166,23 @@ To do it every night at 3 AM, run `sudo crontab -e` and add:
 ```
 0 3 * * * find /srv/cameras -name '*.mp4' -mtime +14 -delete
 ```
+
+## More cameras
+
+Each phone runs Sehra Cam with its own name (*Camera 1*, *Camera 2*, ...) and login. Clips land in a folder per camera on the server, like `/srv/cameras/Camera 2/2026-12-14/Camera 2 2026-12-14 08-15-00.mp4`, so they stay apart in Jellyfin too.
+
+To see them all at once, open any one camera's dashboard, go to *Settings → Cameras*, and add the others (cameras on the same Wi-Fi show up there to click). They then appear side by side under **All cameras** at the top. That phone fetches the other pictures for you, so you only sign in once.
+
+## Webcam for Google Meet and OBS
+
+The dashboard has a clean view with nothing drawn on it, at `http://<phone-ip>:8080/webcam`. It runs smoother (25 frames a second by default) while it's open.
+
+- **OBS:** *Sources → + → Browser*. URL `http://192.168.29.84:8080/webcam?key=yourpassword`, width 1280, height 720. Add `&fill=1` to fill the frame edge to edge.
+- **Google Meet (or Zoom, Teams):** in OBS click **Start Virtual Camera**, then choose **OBS Virtual Camera** as the camera in the meeting. Your voice still comes from the PC's microphone.
+
+## Power use
+
+The phone only does work someone needs. With nobody watching, it makes no live pictures at all, and just checks for motion 3 times a second (or once a second when recording is set to *Off* or *Always*). Live pictures start the moment you open the dashboard or a stream, and stop a few seconds after you close it.
 
 ## Watching from outside the house
 

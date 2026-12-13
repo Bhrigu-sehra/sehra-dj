@@ -18,12 +18,13 @@ class Settings(context: Context) {
 
     companion object {
         val FIELDS = listOf(
-            Field.Str("cameraName", "PhoneCam"),
+            Field.Str("cameraName", "Camera 1"),
             Field.Str("lens", "back"),                 // back | front
             Field.Num("rotation", 0, 0, 270),          // 0 | 90 | 180 | 270
             Field.Num("streamWidth", 1280, 320, 1920),
             Field.Num("streamFps", 12, 1, 30),
             Field.Num("jpegQuality", 70, 30, 95),
+            Field.Num("webcamFps", 25, 5, 30),
             Field.Str("recordMode", "motion"),         // off | continuous | motion
             Field.Str("videoQuality", "FHD"),          // SD | HD | FHD
             Field.Num("videoBitrateMbps", 4, 1, 20),   // lower = smaller files
@@ -42,6 +43,7 @@ class Settings(context: Context) {
             Field.Bool("keepAfterUpload", false),
             Field.Num("phoneStorageGb", 4, 1, 64),
             Field.Bool("autoStart", true),
+            Field.Bool("autoUpdate", true),
         )
         private val byKey = FIELDS.associateBy { it.key }
         const val SECRET_PLACEHOLDER = "********"
