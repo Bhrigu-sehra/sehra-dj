@@ -671,7 +671,11 @@ class CameraService : LifecycleService() {
             appendLine("🔋 Battery ${s.optInt("battery")}%" + if (s.optBoolean("charging")) " (charging)" else "")
             appendLine("🌡 ${s.optDouble("temperature")}°C" + when (heatLevel) { 2 -> " (hot, live view slowed)"; 1 -> " (warm)"; else -> "" })
             appendLine("🎥 Recording: ${s.optString("recordMode")}" + if (s.optBoolean("recording")) ", recording now" else "")
-            appendLine("🛡 Secure mode: " + if (settings.bool("secureMode")) "on" else "off")
+            appendLine("🛡 Secure mode: " + when {
+                !settings.bool("secureMode") -> "off"
+                paused -> "on, but the camera is off so it can't see anything"
+                else -> "on"
+            })
             appendLine("👀 Last motion: $mins")
             append("💾 ${s.optInt("phoneFiles")} clip(s) waiting on the phone")
         }

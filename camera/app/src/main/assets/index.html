@@ -68,7 +68,7 @@
   .zoomrow input[type=range] { flex: 1; max-width: none; padding: 0; border: 0; background: transparent; -webkit-appearance: auto; appearance: auto; accent-color: var(--accent); height: 30px; }
   .zoomrow button { padding: 8px 12px; font-size: 14px; }
   .viewer { touch-action: pan-y; }
-  .controls { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
+  .controls { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
   button, .btn { font: inherit; border: 1px solid var(--line); background: var(--panel2); color: var(--text); border-radius: 12px;
     padding: 11px 12px; cursor: pointer; text-align: center; text-decoration: none; transition: background .15s, border-color .15s; -webkit-appearance: none; appearance: none; }
   button:hover, .btn:hover { border-color: var(--accent); }
@@ -139,7 +139,7 @@
     main > section:first-child { padding: 0; }
     .viewer { border-radius: 0; }
     .zoomrow { padding: 0 12px; }
-    .controls { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; padding: 0 10px; margin-top: 10px; }
+    .controls { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; padding: 0 10px; margin-top: 10px; }
     .controls button, .controls .btn { padding: 10px 2px; font-size: 11.5px; border-radius: 12px; }
     .side, .wide { padding: 0 12px; }
     .side { gap: 14px; }
@@ -224,6 +224,7 @@
       <button id="rotBtn" onclick="act('rotate').then(()=>toast('Picture turned'))"><span class="ic">⤾</span><span>Rotate</span></button>
       <button id="torchBtn" onclick="toggleTorch()"><span class="ic">☀︎</span><span>Light</span></button>
       <button id="pauseBtn" onclick="togglePause()"><span class="ic">⏸</span><span>Pause</span></button>
+      <button id="secureBtn" onclick="toggleSecure()"><span class="ic">🛡</span><span>Secure mode</span></button>
       <a class="btn" href="/snapshot.jpg?download=1" target="_blank"><span class="ic">◉</span>Snapshot</a>
       <button onclick="fullscreen(true)"><span class="ic">⤢</span>Full screen</button>
     </div>
@@ -498,12 +499,13 @@ async function changeLogin() {
 /* ---------- live view ----------
    Browsers that show MJPEG get the real stream. iPhone Safari (and anything else that can't)
    falls back to fetching one picture after another, which looks the same at these frame rates. */
-let liveMode = null, liveGen = 0;
+let liveMode = null, liveGen = 0, lastPaused = null;
 const isAppleMobile = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 function startLive() {
   const gen = ++liveGen;
   const img = $('live');
   $('viewmsg').hidden = false; $('viewmsg').textContent = 'Starting the live view…';
+  if (status.paused) { img.removeAttribute('src'); $('viewmsg').textContent = 'Camera is off. Press Resume (or send "cam on" on WhatsApp).'; return; }
   if (liveMode === 'snap' || isAppleMobile) return snapLoop(gen);
   img.onerror = null;
   img.src = '/stream.mjpeg?t=' + Date.now();
@@ -514,7 +516,7 @@ function startLive() {
   }, 3500);
 }
 function watchMjpeg(gen) {
-  $('live').onerror = () => { if (gen === liveGen) { $('viewmsg').hidden = false; $('viewmsg').textContent = 'Live view lost, reconnecting…'; setTimeout(startLive, 2500); } };
+  $('live').onerror = () => { if (gen === liveGen && !status.paused) { $('viewmsg').hidden = false; $('viewmsg').textContent = 'Live view lost, reconnecting…'; setTimeout(startLive, 2500); } };
 }
 async function snapLoop(gen) {
   const img = $('live');
@@ -544,7 +546,7 @@ async function snapLoop(gen) {
 /* ---------- dashboard ---------- */
 function startApp() {
   show('appView');
-  stopApp();
+  stopApp(); lastPaused = null;
   loadSettings().then(refresh);
   startLive();
   loadRecordings();
@@ -556,14 +558,25 @@ function stopApp() { timers.forEach(clearInterval); timers = []; liveGen++; $('l
 async function refresh() {
   try { status = await api('/api/status'); } catch (e) { if (e.message !== 'login') $('subtitle').textContent = 'Phone not reachable'; return; }
   const s = status;
+  // State can change from anywhere (WhatsApp, another browser), so follow it here.
+  if (!!s.paused !== lastPaused && (lastPaused !== null || s.paused)) setTimeout(startLive, s.paused ? 0 : 1500);
+  lastPaused = !!s.paused;
+  if (settings && s.secureMode !== undefined && !!settings.secureMode !== !!s.secureMode) {
+    settings.secureMode = !!s.secureMode;
+    const cb = document.querySelector('[data-k="secureMode"]'); if (cb) cb.checked = !!s.secureMode;
+  }
+  if (settings && s.recordMode && settings.recordMode !== s.recordMode) {
+    settings.recordMode = s.recordMode;
+    const el = document.querySelector('[data-k="recordMode"]'); if (el) el.value = s.recordMode;
+  }
   $('title').textContent = s.cameraName || 'Sehra Cam';
   $('subtitle').textContent = (s.addresses || []).map(a => a + ':' + s.port).join(' · ') + ' · v' + s.version;
   const pills = [];
   if (s.error) pills.push(['bad', s.error]);
-  else if (s.paused) pills.push(['', 'Paused']);
+  else if (s.paused) pills.push(['bad', '⏸ Camera off']);
   else pills.push(['', (s.lens === 'front' ? 'Front' : 'Back') + ' camera']);
   if (s.recording) pills.push(['rec', '● Recording']);
-  if (s.secureMode) pills.push(['', '🛡 Secure mode']);
+  if (s.secureMode) pills.push([s.paused ? 'bad' : '', s.paused ? '🛡 Secure mode (can\'t see, camera off)' : '🛡 Secure mode']);
   if (s.motionNow) pills.push(['motion', 'Motion']);
   pills.push(['', 'Battery ' + s.battery + '%' + (s.charging ? ' ⚡' : '')]);
   if (s.heatLevel > 0) pills.push(['bad', (s.heatLevel > 1 ? 'Hot ' : 'Warm ') + s.temperature + '°C · live view slowed']);
@@ -585,6 +598,8 @@ async function refresh() {
   $('torchBtn').classList.toggle('on', !!s.torch);
   $('torchBtn').disabled = !s.hasFlash;
   $('pauseBtn').innerHTML = s.paused ? '<span class="ic">▶</span><span>Resume</span>' : '<span class="ic">⏸</span><span>Pause</span>';
+  $('secureBtn').classList.toggle('on', !!s.secureMode);
+  $('secureBtn').lastElementChild.textContent = s.secureMode ? 'Secure on' : 'Secure mode';
   $('motionVal').textContent = 'Motion ' + Math.round(s.motionScore * 100) + '% · last seen ' + ago(s.secondsSinceMotion);
   $('motionBar').style.width = Math.min(100, Math.round(s.motionScore * 400)) + '%';
 
@@ -702,7 +717,11 @@ async function loadSettings() {
 }
 async function save() {
   const body = {};
-  document.querySelectorAll('[data-k]').forEach(el => { body[el.dataset.k] = el.type === 'checkbox' ? el.checked : el.value; });
+  document.querySelectorAll('[data-k]').forEach(el => {
+    const v = el.type === 'checkbox' ? el.checked : el.value;
+    const was = settings[el.dataset.k];
+    if (el.type === 'checkbox' ? v !== !!was : String(v) !== String(was ?? '')) body[el.dataset.k] = v;
+  });
   try {
     const r = await post('/api/settings', body);
     toast(r.changed && r.changed.length ? 'Saved' : 'Nothing changed');
@@ -738,6 +757,7 @@ $('viewer').addEventListener('touchend', e => { if (e.touches.length < 2) pinchS
 $('viewer').addEventListener('dblclick', () => setZoom(minZoom));
 
 function toggleTorch() { act('torch', '&on=' + (status.torch ? 0 : 1)); }
+function toggleSecure() { act('secure', '&on=' + (status.secureMode ? '0' : '1')).then(r => { if (r && r.text) toast(r.text.replace(/\*/g, '').replace(/\n/g, ' ')); if (r && r.cameraTurnedOn) setTimeout(startLive, 1500); }); }
 function togglePause() { act(status.paused ? 'resume' : 'pause').then(() => setTimeout(startLive, 1500)); }
 function toggleRecord() { status.manualRecordSecondsLeft > 0 ? act('stoprecord') : act('record', '&minutes=5'); }
 function fullscreen(on) {

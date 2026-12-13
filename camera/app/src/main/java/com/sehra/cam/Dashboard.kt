@@ -212,7 +212,13 @@ class Dashboard(private val svc: CameraService) {
             "zoom" -> o.put("zoom", svc.setZoom(req.query["ratio"]?.toFloatOrNull() ?: 1f).toDouble())
             "autorotate" -> { svc.settings.set("orientation", "auto"); svc.settingsChanged(setOf("orientation")) }
             "torch" -> o.put("ok", svc.setTorch(req.query["on"] == "1"))
-            "pause" -> { svc.setPaused(true); o.put("text", "⏸ ${svc.settings.str("cameraName")} is now OFF.") }
+            "pause" -> {
+                svc.setPaused(true)
+                val name = svc.settings.str("cameraName")
+                o.put("text", if (svc.settings.bool("secureMode"))
+                    "⏸ $name is now OFF.\n🛡 Secure mode is still on but can't see anything until the camera is back on. Send *cam on* or *cam secure on*."
+                else "⏸ $name is now OFF.")
+            }
             "resume" -> { svc.setPaused(false); o.put("text", "▶️ ${svc.settings.str("cameraName")} is back ON.") }
             "record" -> svc.recordNow(req.query["minutes"]?.toIntOrNull() ?: 5)
             "stoprecord" -> svc.recordNow(0)
@@ -228,9 +234,17 @@ class Dashboard(private val svc: CameraService) {
             "restart" -> svc.bindCamera()
             "secure" -> {
                 val on = req.query["on"] == "1"
+                val name = svc.settings.str("cameraName")
                 svc.settings.set("secureMode", on)
-                svc.log(if (on) "Secure mode on: motion alerts will be sent" else "Secure mode off")
-                o.put("secureMode", on).put("text", if (on) "🛡 Secure mode is ON for ${svc.settings.str("cameraName")}. I'll message you on every motion." else "🛡 Secure mode is OFF for ${svc.settings.str("cameraName")}.")
+                // Secure mode needs the camera running, so switching it on also turns a paused camera back on.
+                val wokeUp = on && svc.paused
+                if (wokeUp) svc.setPaused(false)
+                svc.log(if (on) "Secure mode on: motion alerts will be sent" + (if (wokeUp) " (camera turned back on)" else "") else "Secure mode off")
+                o.put("secureMode", on).put("cameraTurnedOn", wokeUp).put("text", when {
+                    wokeUp -> "🛡 Secure mode is ON for $name.\n▶️ The camera was off, so I turned it back on. I'll message you on every motion."
+                    on -> "🛡 Secure mode is ON for $name. I'll message you on every motion."
+                    else -> "🛡 Secure mode is OFF for $name."
+                })
             }
             "testwebhook" -> {
                 val err = svc.notifier.test()
