@@ -1,59 +1,74 @@
 # Sehra Cam setup
 
-Sehra Cam turns the old Poco X2 into a security camera for the home server. Once it's set up, the phone just sits on its charger and you do everything from your PC in a browser: watch live, switch between the front and back camera, choose when it records, and change settings. Recorded clips get copied to a folder on the i3 laptop, where Jellyfin can show them.
+Sehra Cam turns the old Poco X2 into a security camera for the home server. Once it's set up, the phone just sits on its charger and you do everything from your PC in a browser: watch live, switch between the front and back camera, choose when it records, and change settings. Recorded clips get copied to a folder on the server (taikhana), where Jellyfin can show them.
 
 You need the mouse only once, for the setup on the phone. After that you can unplug it.
 
 ## How it fits together
 
 ```
- Poco X2 on the charger                         i3 laptop (Windows)
- ┌────────────────────────────┐   live view    ┌───────────────────────────┐
- │ Sehra Cam                  │ ─────────────▶ │ Browser: the dashboard    │
- │  - live view (port 8080)   │                │                           │
- │  - motion detection        │   clips (SMB)  │ C:\Cameras  (shared)      │
- │  - records 5 min clips     │ ─────────────▶ │   └─ PhoneCam\2026-12-13\ │
- └────────────────────────────┘                │ Jellyfin library ◀────────│
-                                               └───────────────────────────┘
+ Poco X2 on the charger                         taikhana (Ubuntu server)
+ ┌────────────────────────────┐   live view    ┌─────────────────────────────┐
+ │ Sehra Cam                  │ ─────────────▶ │ Your PC browser: dashboard  │
+ │  - live view (port 8080)   │                │                             │
+ │  - motion detection        │   clips (SMB)  │ /srv/cameras  (Samba share) │
+ │  - records 5 min clips     │ ─────────────▶ │   └─ PhoneCam/2026-12-13/   │
+ └────────────────────────────┘                │ Jellyfin library ◀──────────│
+                                               └─────────────────────────────┘
 ```
 
-The phone does the motion detection and the recording itself, so the laptop does no video work at all. It just receives finished files into a normal Windows shared folder.
+The phone does the motion detection and the recording itself, so the server does no video work at all. It just receives finished files into a shared folder.
 
-## Part 1: the laptop (about 5 minutes)
+## Part 1: the server (about 5 minutes, over SSH)
 
-You can do this in Windows, or from the Linux terminal over SSH. Pick one.
+SSH into the server (`ssh bhrigu@taikhana`) and paste these blocks one at a time. It will ask for your own password for `sudo`.
 
-### Option A: in Windows (PowerShell)
-
-Open **PowerShell as administrator** (Start menu, type `powershell`, right-click it, *Run as administrator*) and paste these lines one at a time. Pick your own password in the second line.
-
-```powershell
-New-Item -ItemType Directory -Force C:\Cameras
-net user sehracam "PickAStrongPassword1" /add
-net user sehracam /expires:never
-wmic useraccount where "name='sehracam'" set PasswordExpires=false
-icacls C:\Cameras /grant "sehracam:(OI)(CI)M"
-New-SmbShare -Name cameras -Path C:\Cameras -ChangeAccess sehracam
-Enable-NetFirewallRule -DisplayGroup "File and Printer Sharing"
-```
-
-What that did: made a folder `C:\Cameras`, made a small Windows account called `sehracam` that is only used by the phone, and shared the folder on your home network as `cameras`.
-
-If your home Wi-Fi shows as a *Public* network in Windows, sharing stays blocked. Fix it with:
-
-```powershell
-Get-NetConnectionProfile | Set-NetConnectionProfile -NetworkCategory Private
-```
-
-### Option B: from the Linux terminal (SSH)
-
-If you'd rather stay in the terminal, Windows can be driven from WSL. Run this from your SSH session (it opens an admin PowerShell window on the laptop, so someone needs to click *Yes* on the laptop once):
+**1. Install Samba (file sharing) and make the folder**
 
 ```bash
-powershell.exe -Command "Start-Process powershell -Verb RunAs -ArgumentList '-NoExit','-Command','New-Item -ItemType Directory -Force C:\Cameras; net user sehracam PickAStrongPassword1 /add; icacls C:\Cameras /grant sehracam:(OI)(CI)M; New-SmbShare -Name cameras -Path C:\Cameras -ChangeAccess sehracam; Enable-NetFirewallRule -DisplayGroup ''File and Printer Sharing'''"
+sudo apt update && sudo apt install -y samba
+sudo mkdir -p /srv/cameras
+sudo useradd -M -s /usr/sbin/nologin sehracam
+sudo chown sehracam:sehracam /srv/cameras
+sudo chmod 775 /srv/cameras
 ```
 
-From Linux you'll see the clips at `/mnt/c/Cameras`.
+`sehracam` is a small account that is only used by the phone. It can't log in to the server.
+
+**2. Give the phone a password**
+
+```bash
+sudo smbpasswd -a sehracam
+```
+
+Type a password twice (nothing shows while you type, that's normal). You'll put the same password into the dashboard later.
+
+**3. Share the folder**
+
+```bash
+sudo tee -a /etc/samba/smb.conf > /dev/null <<'EOF'
+
+[cameras]
+   path = /srv/cameras
+   valid users = sehracam
+   read only = no
+   force user = sehracam
+   create mask = 0664
+   directory mask = 0775
+EOF
+sudo systemctl restart smbd
+sudo ufw status | grep -q active && sudo ufw allow samba
+```
+
+**4. Check it worked**
+
+```bash
+testparm -s 2>/dev/null | grep -A3 '\[cameras\]'
+```
+
+You should see the `[cameras]` block printed back.
+
+From the server the clips will be at `/srv/cameras`.
 
 ## Part 2: the phone (one time, with the mouse)
 
@@ -80,38 +95,41 @@ Tip: in your router's settings, give the phone a fixed (reserved) IP address so 
    - Shared folder name: `cameras`
    - Folder inside it: leave empty (or `Clips` if you want a subfolder)
    - NAS user name: `sehracam`
-   - NAS password: the one you picked in Part 1
+   - NAS password: the one you typed for `smbpasswd` in Part 1
 3. Click **Test NAS connection**. It should say *It works*.
 4. Pick a recording mode at the top right: **On motion** (default) or **Always**.
 
-Clips arrive as `C:\Cameras\PhoneCam\2026-12-13\PhoneCam_2026-12-13_18-05-00.mp4`. They're copied once each clip finishes, so the newest footage shows up a few minutes after it happens. Clips wait on the phone if the laptop is off and go across when it's back.
+Clips arrive as `/srv/cameras/PhoneCam/2026-12-13/PhoneCam_2026-12-13_18-05-00.mp4`. They're copied once each clip finishes, so the newest footage shows up a few minutes after it happens. Clips wait on the phone if the server is off and go across when it's back.
 
 ## Part 4 (optional): watch clips in Jellyfin
 
-Jellyfin needs to see the `C:\Cameras` folder, then you add it as a library.
-
-- **Jellyfin installed on Windows:** nothing to mount, use `C:\Cameras`.
-- **Jellyfin in Docker:** add this to the Jellyfin container's volumes and restart it:
-  ```
-  - /mnt/c/Cameras:/media/cameras:ro
-  ```
-  (With Docker Desktop on Windows the left side can also be `C:/Cameras`.)
-- **Jellyfin installed inside WSL:** use the path `/mnt/c/Cameras` directly.
-
-Then in Jellyfin: *Dashboard → Libraries → Add Media Library*, type **Home Videos and Photos**, folder `C:\Cameras` (or `/media/cameras` in Docker), save.
-
-## Keeping the laptop from filling up
-
-From the Linux terminal, this deletes clips older than 14 days:
+First check how Jellyfin runs on the server:
 
 ```bash
-find /mnt/c/Cameras -name '*.mp4' -mtime +14 -delete
+docker ps --format '{{.Names}}  {{.Image}}' | grep -i jellyfin
 ```
 
-To do it every night at 3 AM, run `crontab -e` and add:
+- **If that prints a line, Jellyfin is in Docker.** Add this under `volumes:` for Jellyfin in its `docker-compose.yml`, then run `docker compose up -d` in that folder:
+  ```
+  - /srv/cameras:/media/cameras:ro
+  ```
+  The folder to use in Jellyfin is `/media/cameras`.
+- **If it prints nothing, Jellyfin is installed directly.** The folder to use is `/srv/cameras`. The clips are readable by everyone on the server, so Jellyfin can see them.
+
+Then in Jellyfin: *Dashboard → Libraries → Add Media Library*, type **Home Videos and Photos**, add that folder, save.
+
+## Keeping the server from filling up
+
+Over SSH, this deletes clips older than 14 days:
+
+```bash
+sudo find /srv/cameras -name '*.mp4' -mtime +14 -delete
+```
+
+To do it every night at 3 AM, run `sudo crontab -e` and add:
 
 ```
-0 3 * * * find /mnt/c/Cameras -name '*.mp4' -mtime +14 -delete
+0 3 * * * find /srv/cameras -name '*.mp4' -mtime +14 -delete
 ```
 
 ## Watching from outside the house
@@ -132,7 +150,7 @@ The live video is a standard MJPEG stream, so VLC, Home Assistant, go2rtc or Fri
 | Dashboard won't open | Check the phone is on Wi-Fi and the address is right. The address is also in the phone's notification. |
 | "Camera permission not granted" | Plug the mouse in, open Sehra Cam, click button 1. |
 | Picture is sideways | *Settings → Camera and picture → Rotate picture*, try 90 or 270. |
-| "The NAS rejected the user name or password" | Re-check the `sehracam` password. On the laptop: `net user sehracam NewPassword`. |
-| "Couldn't reach the NAS" | Laptop asleep, wrong address, or the network is set to Public (see Part 1). |
+| "The NAS rejected the user name or password" | Set it again on the server: `sudo smbpasswd -a sehracam`. |
+| "Couldn't reach the NAS" | Check the address, and on the server run `systemctl status smbd` (it should say *active*). |
 | Camera stops after a restart | Make sure buttons 2 and 4 in the app show as done. |
 | Phone gets hot | Lower *Live view frames per second* to 5 to 8, or the size to Small. |
