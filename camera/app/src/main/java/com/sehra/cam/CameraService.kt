@@ -27,6 +27,7 @@ import android.os.StatFs
 import android.os.SystemClock
 import android.util.Log
 import android.util.Size
+import android.view.OrientationEventListener
 import android.view.Surface
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
@@ -96,6 +97,12 @@ class CameraService : LifecycleService() {
     private var provider: ProcessCameraProvider? = null
     private var camera: Camera? = null
     private var videoCapture: VideoCapture<Recorder>? = null
+    private var imageAnalysis: ImageAnalysis? = null
+    private var orientationListener: OrientationEventListener? = null
+    /** Rotation picked from how the phone is lying (used when the orientation setting is "auto"). */
+    @Volatile private var autoRotation = Surface.ROTATION_0
+    private var pendingRotation = Surface.ROTATION_0
+    private var pendingSince = 0L
     private var recording: Recording? = null
     private var recordingFile: File? = null
     private var segmentStart = 0L
@@ -142,6 +149,7 @@ class CameraService : LifecycleService() {
         server = HttpServer(PORT) { req, res -> dashboard.handle(req, res) }
         goForeground()
         acquireLocks()
+        startOrientationListener()
         server.start()
         peers.start()
         grantOwnPermissions()
@@ -164,6 +172,7 @@ class CameraService : LifecycleService() {
         main.removeCallbacksAndMessages(null)
         stopSegment()
         provider?.unbindAll()
+        orientationListener?.disable()
         server.stop()
         peers.stop()
         updater.shutdown()
@@ -234,16 +243,12 @@ class CameraService : LifecycleService() {
                 p.unbindAll()
                 camera = null
                 videoCapture = null
+                imageAnalysis = null
                 torchOn = false
                 motion.reset()
                 if (paused) return@addListener
 
-                val rot = when (settings.num("rotation")) {
-                    90 -> Surface.ROTATION_90
-                    180 -> Surface.ROTATION_180
-                    270 -> Surface.ROTATION_270
-                    else -> Surface.ROTATION_0
-                }
+                val rot = effectiveRotation()
                 val w = settings.num("streamWidth")
                 val h = w * 9 / 16
                 val analysis = ImageAnalysis.Builder()
@@ -258,6 +263,7 @@ class CameraService : LifecycleService() {
                     .setTargetRotation(rot)
                     .build()
                 analysis.setAnalyzer(analysisExec, ::analyze)
+                imageAnalysis = analysis
 
                 val quality = when (settings.str("videoQuality")) {
                     "SD" -> Quality.SD
@@ -483,6 +489,74 @@ class CameraService : LifecycleService() {
         main.post { evaluateRecording() }
     }
 
+    // ---------------------------------------------------------------- orientation
+
+    private fun degreesToSurface(d: Int) = when (((d % 360) + 360) % 360) {
+        90 -> Surface.ROTATION_90
+        180 -> Surface.ROTATION_180
+        270 -> Surface.ROTATION_270
+        else -> Surface.ROTATION_0
+    }
+
+    private fun surfaceToDegrees(r: Int) = when (r) {
+        Surface.ROTATION_90 -> 90
+        Surface.ROTATION_180 -> 180
+        Surface.ROTATION_270 -> 270
+        else -> 0
+    }
+
+    fun effectiveRotation(): Int {
+        val o = settings.str("orientation")
+        return if (o == "auto") autoRotation else degreesToSurface(o.toIntOrNull() ?: 0)
+    }
+
+    /** Watches how the phone is lying, so the picture is the right way up on its own. */
+    private fun startOrientationListener() {
+        val l = object : OrientationEventListener(this) {
+            override fun onOrientationChanged(deg: Int) {
+                if (deg == ORIENTATION_UNKNOWN) return // lying flat: keep what we had
+                val r = when (deg) {
+                    in 60..120 -> Surface.ROTATION_270
+                    in 150..210 -> Surface.ROTATION_180
+                    in 240..300 -> Surface.ROTATION_90
+                    in 0..30, in 330..359 -> Surface.ROTATION_0
+                    else -> return // in between two positions, wait
+                }
+                val now = SystemClock.elapsedRealtime()
+                if (r != pendingRotation) {
+                    pendingRotation = r
+                    pendingSince = now
+                    return
+                }
+                if (r != autoRotation && now - pendingSince > 2000) {
+                    autoRotation = r
+                    if (settings.str("orientation") == "auto") main.post { applyRotation() }
+                }
+            }
+        }
+        if (l.canDetectOrientation()) {
+            l.enable()
+            orientationListener = l
+        }
+    }
+
+    /** Turns the picture without restarting the camera. A clip being recorded keeps its rotation; the next one uses the new one. */
+    fun applyRotation() {
+        val r = effectiveRotation()
+        imageAnalysis?.targetRotation = r
+        videoCapture?.targetRotation = r
+        motion.reset()
+        log("Picture turned to ${surfaceToDegrees(r)}°")
+    }
+
+    /** Rotate button on the dashboard: turn a quarter turn from wherever it is now. */
+    fun rotateQuarter(): Int {
+        val next = (surfaceToDegrees(effectiveRotation()) + 90) % 360
+        settings.set("orientation", next.toString())
+        main.post { applyRotation() }
+        return next
+    }
+
     /** As device owner the app can grant its own permissions, so nobody has to click "Allow". */
     private fun grantOwnPermissions() {
         if (!Updater.isDeviceOwner(this)) return
@@ -498,7 +572,8 @@ class CameraService : LifecycleService() {
 
     fun settingsChanged(keys: Set<String>) {
         if ("cameraName" in keys) peers.rename()
-        val rebind = setOf("lens", "rotation", "streamWidth", "videoQuality", "videoBitrateMbps")
+        if ("orientation" in keys) main.post { applyRotation() }
+        val rebind = setOf("lens", "streamWidth", "videoQuality", "videoBitrateMbps")
         if (keys.any { it in rebind }) main.post { bindCamera() }
         if (keys.any { it.startsWith("nas") }) uploader.kick()
         if ("recordAudio" in keys || "segmentMinutes" in keys) main.post { stopSegment() }
@@ -529,6 +604,8 @@ class CameraService : LifecycleService() {
             put("paused", paused)
             put("error", cameraError ?: JSONObject.NULL)
             put("lens", settings.str("lens"))
+            put("orientation", settings.str("orientation"))
+            put("rotation", surfaceToDegrees(effectiveRotation()))
             put("torch", torchOn)
             put("hasFlash", camera?.cameraInfo?.hasFlashUnit() ?: false)
             put("canRecord", videoCapture != null)

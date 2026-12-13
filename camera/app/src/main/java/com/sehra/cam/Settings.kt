@@ -20,7 +20,7 @@ class Settings(context: Context) {
         val FIELDS = listOf(
             Field.Str("cameraName", "Camera 1"),
             Field.Str("lens", "back"),                 // back | front
-            Field.Num("rotation", 0, 0, 270),          // 0 | 90 | 180 | 270
+            Field.Str("orientation", "auto"),          // auto | 0 | 90 | 180 | 270
             Field.Num("streamWidth", 1280, 320, 1920),
             Field.Num("streamFps", 12, 1, 30),
             Field.Num("jpegQuality", 70, 30, 95),

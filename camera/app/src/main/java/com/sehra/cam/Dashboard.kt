@@ -205,6 +205,8 @@ class Dashboard(private val svc: CameraService) {
         val o = JSONObject().put("ok", true)
         when (req.query["do"]) {
             "switch" -> o.put("lens", svc.switchLens())
+            "rotate" -> o.put("rotation", svc.rotateQuarter())
+            "autorotate" -> { svc.settings.set("orientation", "auto"); svc.settingsChanged(setOf("orientation")) }
             "torch" -> o.put("ok", svc.setTorch(req.query["on"] == "1"))
             "pause" -> svc.setPaused(true)
             "resume" -> svc.setPaused(false)

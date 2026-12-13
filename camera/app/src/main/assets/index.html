@@ -61,7 +61,7 @@
   .viewer .close { position: absolute; top: calc(10px + env(safe-area-inset-top, 0px)); right: 10px; display: none; }
   .viewer.fs .close { display: block; }
 
-  .controls { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
+  .controls { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
   button, .btn { font: inherit; border: 1px solid var(--line); background: var(--panel2); color: var(--text); border-radius: 12px;
     padding: 11px 12px; cursor: pointer; text-align: center; text-decoration: none; transition: background .15s, border-color .15s; -webkit-appearance: none; appearance: none; }
   button:hover, .btn:hover { border-color: var(--accent); }
@@ -131,7 +131,7 @@
     main { padding: 0 0 calc(24px + env(safe-area-inset-bottom, 0px)); gap: 14px; }
     main > section:first-child { padding: 0; }
     .viewer { border-radius: 0; }
-    .controls { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; padding: 0 10px; margin-top: 10px; }
+    .controls { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; padding: 0 10px; margin-top: 10px; }
     .controls button, .controls .btn { padding: 10px 2px; font-size: 11.5px; border-radius: 12px; }
     .side, .wide { padding: 0 12px; }
     .side { gap: 14px; }
@@ -203,6 +203,7 @@
     </div>
     <div class="controls">
       <button class="primary" onclick="act('switch')"><span class="ic">⟲</span>Switch</button>
+      <button id="rotBtn" onclick="act('rotate').then(()=>toast('Picture turned'))"><span class="ic">⤾</span><span>Rotate</span></button>
       <button id="torchBtn" onclick="toggleTorch()"><span class="ic">☀︎</span><span>Light</span></button>
       <button id="pauseBtn" onclick="togglePause()"><span class="ic">⏸</span><span>Pause</span></button>
       <a class="btn" href="/snapshot.jpg?download=1" target="_blank"><span class="ic">◉</span>Snapshot</a>
@@ -288,8 +289,8 @@
         <div class="form">
           <label>Camera name<small>Shown on the video and used for the NAS folder</small></label>
           <input data-k="cameraName">
-          <label>Rotate picture<small>Try these if the picture is sideways or upside down</small></label>
-          <select data-k="rotation"><option value="0">0°</option><option value="90">90°</option><option value="180">180°</option><option value="270">270°</option></select>
+          <label>Picture orientation<small>Auto turns the picture to match how the phone is placed. Pick a fixed one if it guesses wrong.</small></label>
+          <select data-k="orientation"><option value="auto">Auto (follow the phone)</option><option value="0">Upright (portrait)</option><option value="90">Turned left (landscape)</option><option value="270">Turned right (landscape)</option><option value="180">Upside down</option></select>
           <label>Live view size</label>
           <select data-k="streamWidth"><option value="640">Small (640 wide)</option><option value="1280">Medium (1280 wide)</option><option value="1920">Large (1920 wide)</option></select>
           <label>Live view frames per second<small>Lower uses less Wi-Fi and keeps the phone cooler</small></label>
@@ -517,6 +518,7 @@ async function refresh() {
   $('recBtn').textContent = manual ? '■ Stop recording (' + Math.ceil(s.manualRecordSecondsLeft / 60) + ' min left)' : '● Record 5 minutes now';
   $('recBtn').className = manual ? 'danger' : '';
   $('recBtn').disabled = !s.canRecord;
+  $('rotBtn').lastElementChild.textContent = 'Rotate · ' + (s.orientation === 'auto' ? 'auto' : s.rotation + '°');
   $('torchBtn').lastElementChild.textContent = s.torch ? 'Light on' : 'Light';
   $('torchBtn').classList.toggle('on', !!s.torch);
   $('torchBtn').disabled = !s.hasFlash;
@@ -635,7 +637,7 @@ async function save() {
     const r = await post('/api/settings', body);
     toast(r.changed && r.changed.length ? 'Saved' : 'Nothing changed');
     await loadSettings(); refresh();
-    if ((r.changed || []).some(k => ['lens', 'rotation', 'streamWidth'].includes(k))) setTimeout(startLive, 1500);
+    if ((r.changed || []).some(k => ['lens', 'streamWidth'].includes(k))) setTimeout(startLive, 1500);
   } catch (e) { if (e.message !== 'login') toast('Could not save, the phone did not answer'); }
 }
 async function testNas() { await save(); toast('Testing the NAS…'); const r = await act('testnas'); if (r) toast(r.message); }
