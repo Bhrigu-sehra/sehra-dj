@@ -534,3 +534,4 @@ kbd {
 .section-note { margin: -8px 0 12px; font-size: 13px; }
 .two-col { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 24px; }
 @media (max-width: 1100px) { .two-col { grid-template-columns: minmax(0, 1fr); } }
+.track-wrap.swiping { overflow: hidden; }
