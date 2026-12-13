@@ -28,20 +28,17 @@ SSH into the server (`ssh bhrigu@taikhana`) and paste these blocks one at a time
 ```bash
 sudo apt update && sudo apt install -y samba
 sudo mkdir -p /srv/cameras
-sudo useradd -M -s /usr/sbin/nologin sehracam
-sudo chown sehracam:sehracam /srv/cameras
+sudo chown bhrigu:bhrigu /srv/cameras
 sudo chmod 775 /srv/cameras
 ```
 
-`sehracam` is a small account that is only used by the phone. It can't log in to the server.
-
-**2. Give the phone a password**
+**2. Give your user a file-sharing password**
 
 ```bash
-sudo smbpasswd -a sehracam
+sudo smbpasswd -a bhrigu
 ```
 
-Type a password twice (nothing shows while you type, that's normal). You'll put the same password into the dashboard later.
+This is the same `bhrigu` user you already use, but file sharing keeps its own password list, so you set it once here. Type a password twice (nothing shows while you type, that's normal). You'll put the same password into the dashboard later.
 
 **3. Share the folder**
 
@@ -50,9 +47,9 @@ sudo tee -a /etc/samba/smb.conf > /dev/null <<'EOF'
 
 [cameras]
    path = /srv/cameras
-   valid users = sehracam
+   valid users = bhrigu
    read only = no
-   force user = sehracam
+   force user = bhrigu
    create mask = 0664
    directory mask = 0775
 EOF
@@ -94,7 +91,7 @@ Tip: in your router's settings, give the phone a fixed (reserved) IP address so 
    - NAS address: `192.168.29.105`
    - Shared folder name: `cameras`
    - Folder inside it: leave empty (or `Clips` if you want a subfolder)
-   - NAS user name: `sehracam`
+   - NAS user name: `bhrigu`
    - NAS password: the one you typed for `smbpasswd` in Part 1
 3. Click **Test NAS connection**. It should say *It works*.
 4. Pick a recording mode at the top right: **On motion** (default) or **Always**.
@@ -150,7 +147,7 @@ The live video is a standard MJPEG stream, so VLC, Home Assistant, go2rtc or Fri
 | Dashboard won't open | Check the phone is on Wi-Fi and the address is right. The address is also in the phone's notification. |
 | "Camera permission not granted" | Plug the mouse in, open Sehra Cam, click button 1. |
 | Picture is sideways | *Settings → Camera and picture → Rotate picture*, try 90 or 270. |
-| "The NAS rejected the user name or password" | Set it again on the server: `sudo smbpasswd -a sehracam`. |
+| "The NAS rejected the user name or password" | Set it again on the server: `sudo smbpasswd -a bhrigu`. |
 | "Couldn't reach the NAS" | Check the address, and on the server run `systemctl status smbd` (it should say *active*). |
 | Camera stops after a restart | Make sure buttons 2 and 4 in the app show as done. |
 | Phone gets hot | Lower *Live view frames per second* to 5 to 8, or the size to Small. |
