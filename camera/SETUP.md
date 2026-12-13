@@ -111,6 +111,7 @@ docker ps --format '{{.Names}}  {{.Image}}' | grep -i jellyfin
   - /srv/cameras:/media/cameras:ro
   ```
   The folder to use in Jellyfin is `/media/cameras`.
+- **Jellyfin installed through CasaOS:** open Jellyfin's settings in CasaOS (the three dots on its tile, then *Settings*), and under *Volumes* add host `/srv/cameras` and container `/cameras`, then save. The folder to use in Jellyfin is `/cameras`.
 - **If it prints nothing, Jellyfin is installed directly.** The folder to use is `/srv/cameras`. The clips are readable by everyone on the server, so Jellyfin can see them.
 
 Then in Jellyfin: *Dashboard → Libraries → Add Media Library*, type **Home Videos and Photos**, add that folder, save.
