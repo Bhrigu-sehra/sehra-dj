@@ -5,6 +5,7 @@ import { PlaylistPicker, SongMenu, ToastView } from "./ui/components";
 import { Login } from "./views/Login";
 import { NowPlaying } from "./views/NowPlaying";
 import { Artist, Collection, Home, Library, Search } from "./views/Pages";
+import { RequestSongModal, RequestsModal } from "./views/Requests";
 import { PlayerBar, QueuePanel, SettingsModal, Sidebar, TopBar } from "./views/Shell";
 
 export function App() {
@@ -67,6 +68,8 @@ export function App() {
       <SongMenu />
       <PlaylistPicker />
       <SettingsModal />
+      <RequestsModal />
+      <RequestSongModal />
       <ToastView />
       {st.error && (
         <div className="modal-back"><div className="modal small">

@@ -486,3 +486,27 @@ kbd {
   .np-play { width: 64px; height: 64px; }
   .soft-circle { width: 46px; height: 46px; }
 }
+
+/* Song requests */
+.nav-item { position: relative; }
+.nav-count { margin-left: auto; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; background: var(--accent); color: var(--on-accent); font-size: 11px; font-weight: 800; display: grid; place-items: center; }
+@media (max-width: 920px) {
+  .nav-item span.nav-count { display: grid; position: absolute; top: 4px; right: 8px; min-width: 16px; height: 16px; font-size: 10px; padding: 0 4px; }
+}
+.request-card { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin: 18px 0; padding: 20px 22px; border-radius: 18px; background: var(--card); border: 1px solid var(--line); }
+.request-card h3 { font-size: 18px; font-weight: 800; margin-bottom: 4px; }
+.request-hint { padding: 26px 0 8px; font-size: 14px; gap: 6px; align-items: baseline; }
+.request-hint .link-btn { font-size: 14px; }
+.request-form { gap: 14px; padding: 4px 22px 22px; }
+.request-form > p { padding: 0; }
+.request-form label { display: flex; flex-direction: column; gap: 6px; font-weight: 650; font-size: 13px; color: var(--subtext); }
+.request-new { align-self: flex-start; margin: 4px 8px 12px; }
+.empty-requests { display: grid; place-items: center; gap: 8px; padding: 30px; color: var(--subtext); }
+.request-row { display: flex; align-items: center; gap: 10px; padding: 10px 8px; border-radius: 12px; }
+.request-row:hover { background: var(--hover); }
+.request-row.added .request-title { opacity: 0.7; }
+.request-main { flex: 1; min-width: 0; }
+.request-title { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.request-sub { font-size: 12.5px; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pill { flex: none; font-size: 11px; font-weight: 800; padding: 4px 9px; border-radius: 999px; background: var(--hover); color: var(--subtext); }
+.pill.added { background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--accent); }

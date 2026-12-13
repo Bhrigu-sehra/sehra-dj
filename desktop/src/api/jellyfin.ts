@@ -64,6 +64,7 @@ export class JellyfinError extends Error {
 
 const CLIENT = "Sehra DJ";
 const VERSION = "1.0.0";
+const PREFS_CLIENT = "sehradj";
 
 export function normalizeServer(raw: string): string | null {
   let s = raw.trim();
@@ -165,6 +166,14 @@ export class JellyfinClient {
     return r.Items;
   }
 
+  /** Every artist, including ones that only appear as featured artists. Used by search. */
+  async allArtists(): Promise<BaseItem[]> {
+    const r = await this.get<{ Items: BaseItem[] }>("Artists", {
+      userId: this.uid(), SortBy: "SortName", EnableImageTypes: "Primary", ImageTypeLimit: 1, EnableUserData: false,
+    });
+    return r.Items;
+  }
+
   playlists() { return this.items({ IncludeItemTypes: "Playlist", SortBy: "SortName", SortOrder: "Ascending" }); }
 
   songs(o: { limit?: number; start?: number; sortBy?: string; order?: string; artistId?: string; favoritesOnly?: boolean } = {}) {
@@ -235,6 +244,29 @@ export class JellyfinClient {
     return (await this.get<{ Items: BaseItem[] }>(`Items/${id}/InstantMix`, {
       userId: this.uid(), Limit: limit, EnableImageTypes: "Primary", ImageTypeLimit: 1, EnableUserData: true,
     })).Items;
+  }
+
+  // Account
+
+  /** True when the signed-in user is a Jellyfin administrator (the owner). */
+  async isAdmin(): Promise<boolean> {
+    const u = await this.get<{ Policy?: { IsAdministrator?: boolean } }>(`Users/${this.uid()}`);
+    return !!u.Policy?.IsAdministrator;
+  }
+
+  /** All users on the server. Only works for administrators. */
+  users() { return this.get<{ Id: string; Name?: string }[]>("Users"); }
+
+  // Small per-user storage on the server. Jellyfin keeps "display preferences" for each user and app,
+  // with a free-form CustomPrefs list of text values. Song requests live there, so nothing new
+  // has to run on the NAS. An administrator can read and write any user's copy.
+
+  async getPrefs(id: string, userId = this.uid()): Promise<Record<string, unknown>> {
+    return this.get<Record<string, unknown>>(`DisplayPreferences/${id}`, { userId, client: PREFS_CLIENT });
+  }
+
+  async setPrefs(id: string, prefs: Record<string, unknown>, userId = this.uid()) {
+    await this.request(`DisplayPreferences/${id}`, "POST", { userId, client: PREFS_CLIENT }, prefs);
   }
 
   // Media URLs

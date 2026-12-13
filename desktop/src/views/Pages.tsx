@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { Disc3, Heart, ListMusic, Loader2, Play, Search as SearchIcon, Shuffle, User, X, ArrowUpDown } from "lucide-react";
+import { Disc3, Heart, ListMusic, Loader2, Play, Search as SearchIcon, Send, Shuffle, User, X, ArrowUpDown } from "lucide-react";
+import { mergeResults, searchIndex } from "../api/searchIndex";
 import { BaseItem, artistStub, firstArtist, imageItemId, title } from "../api/jellyfin";
 import { player } from "../player/player";
 import { friendlyError, useApp, useLoad, usePlayer } from "../state";
@@ -126,17 +127,24 @@ export function Home() {
 // Search
 
 export function Search({ q }: { q?: string }) {
-  const { client } = useApp();
+  const { client, setRequestDraft } = useApp();
   const [term, setTerm] = useState(q ?? "");
   const [debounced, setDebounced] = useState(term);
-  useEffect(() => { const t = setTimeout(() => setDebounced(term.trim()), 250); return () => clearTimeout(t); }, [term]);
-  const { data, loading, error, retry } = useLoad(
-    async () => (debounced ? client!.search(debounced) : []), [debounced, client], [] as BaseItem[]);
+  const [indexReady, setIndexReady] = useState(searchIndex.ready);
+  useEffect(() => { const t = setTimeout(() => setDebounced(term.trim()), 200); return () => clearTimeout(t); }, [term]);
+  useEffect(() => { if (client) searchIndex.warm(client).then(() => setIndexReady(true), () => {}); }, [client]);
+  const { data, loading, error, retry } = useLoad(async () => {
+    if (!debounced) return [] as BaseItem[];
+    const server = client!.search(debounced).catch(() => [] as BaseItem[]);
+    const local = indexReady ? searchIndex.search(debounced) : [];
+    return mergeResults(local, await server);
+  }, [debounced, client, indexReady], [] as BaseItem[]);
 
   const songs = data.filter((i) => i.Type === "Audio");
   const artists = data.filter((i) => i.Type === "MusicArtist");
   const albums = data.filter((i) => i.Type === "MusicAlbum");
   const lists = data.filter((i) => i.Type === "Playlist");
+  const nothing = !!debounced && !loading && !data.length && !error;
 
   return (
     <div className="page">
@@ -147,11 +155,24 @@ export function Search({ q }: { q?: string }) {
         {term && <button className="icon-btn" onClick={() => setTerm("")} aria-label="Clear"><X size={18} /></button>}
       </div>
       {debounced && <LoadingOrError loading={loading && !data.length} error={error} retry={retry} />}
-      {debounced && !loading && !data.length && !error && <p className="muted center">Nothing found for "{debounced}".</p>}
+      {nothing && (
+        <div className="request-card">
+          <div>
+            <h3>Can't find "{debounced}"?</h3>
+            <p className="muted">Send a request and it will be added to the library.</p>
+          </div>
+          <button className="btn primary" onClick={() => setRequestDraft(debounced)}><Send size={16} /> Request this song</button>
+        </div>
+      )}
       {songs.length > 0 && <section><SectionHeader title="Songs" /><TrackList items={songs.slice(0, 20)} onPlay={(i) => playOne(songs[i])} /></section>}
       {artists.length > 0 && <section><SectionHeader title="Artists" /><Grid items={artists} round /></section>}
       {albums.length > 0 && <section><SectionHeader title="Albums" /><Grid items={albums} /></section>}
       {lists.length > 0 && <section><SectionHeader title="Playlists" /><Grid items={lists} /></section>}
+      {!!debounced && data.length > 0 && (
+        <p className="muted center request-hint">
+          Not what you wanted? <button className="link-btn" onClick={() => setRequestDraft(debounced)}>Request a song</button>
+        </p>
+      )}
     </div>
   );
 }

@@ -1,19 +1,23 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronLeft, ChevronRight, Home as HomeIcon, Library as LibraryIcon, ListMusic, Maximize2, Mic2, Pause, Play,
-  Repeat, Repeat1, Search as SearchIcon, Settings, Shuffle, SkipBack, SkipForward, Volume1, Volume2, VolumeX, X, GripVertical, Heart, Loader2, LogOut,
+  Repeat, Repeat1, Search as SearchIcon, Settings, Shuffle, SkipBack, SkipForward, Volume1, Volume2, VolumeX, X, GripVertical, Heart, Inbox, Loader2, LogOut,
 } from "lucide-react";
 import { BaseItem, LyricLine } from "../api/jellyfin";
 import { player, Track } from "../player/player";
 import { useApp, useLoad, usePlayer } from "../state";
+import { loadRequests } from "../api/requests";
 import { Artwork } from "../ui/components";
 import { THEMES, ThemeKind, formatTime } from "../ui/theme";
 
 // Sidebar
 
 export function Sidebar() {
-  const { route, go, client, open, libraryVersion, setSettingsOpen } = useApp();
+  const { route, go, client, open, libraryVersion, setSettingsOpen, setRequestsOpen, admin, userName, requestsVersion } = useApp();
   const { data: lists } = useLoad(() => client!.playlists(), [client, libraryVersion], [] as BaseItem[]);
+  const { data: waiting } = useLoad(
+    async () => (admin ? (await loadRequests(client!, true, userName)).filter((r) => r.status === "waiting").length : 0),
+    [client, admin, requestsVersion], 0);
   const nav = [
     { kind: "home" as const, label: "Home", icon: <HomeIcon size={20} /> },
     { kind: "search" as const, label: "Search", icon: <SearchIcon size={20} /> },
@@ -31,6 +35,9 @@ export function Sidebar() {
             {n.icon}<span>{n.label}</span>
           </button>
         ))}
+        <button className="nav-item" onClick={() => setRequestsOpen(true)} title="Song requests">
+          <Inbox size={20} /><span>Requests</span>{waiting > 0 && <span className="nav-count">{waiting}</span>}
+        </button>
       </nav>
       <div className="side-section">
         <div className="side-label">Playlists</div>

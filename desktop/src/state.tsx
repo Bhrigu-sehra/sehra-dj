@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore, ReactNode } from "react";
 import { BaseItem, JellyfinClient } from "./api/jellyfin";
 import { player, PlayerState } from "./player/player";
+import { searchIndex } from "./api/searchIndex";
 import { applyTheme, ThemeKind } from "./ui/theme";
 
 // Session: server address and user id in localStorage, token too (the desktop app's own storage).
@@ -82,6 +83,14 @@ interface AppCtx {
   toggleFav: (i: BaseItem) => void;
   libraryVersion: number;
   bumpLibrary: () => void;
+
+  admin: boolean;
+  requestDraft: string | null;
+  setRequestDraft: (song: string | null) => void;
+  requestsOpen: boolean;
+  setRequestsOpen: (v: boolean) => void;
+  requestsVersion: number;
+  bumpRequests: () => void;
 }
 
 const Ctx = createContext<AppCtx>(null as unknown as AppCtx);
@@ -106,6 +115,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [favs, setFavs] = useState<Record<string, boolean>>({});
   const [libraryVersion, setLibraryVersion] = useState(0);
+  const [admin, setAdmin] = useState(false);
+  const [requestDraft, setRequestDraft] = useState<string | null>(null);
+  const [requestsOpen, setRequestsOpen] = useState(false);
+  const [requestsVersion, setRequestsVersion] = useState(0);
+
+  useEffect(() => {
+    setAdmin(false);
+    if (!client) return;
+    client.isAdmin().then(setAdmin, () => setAdmin(false));
+    searchIndex.warm(client).catch(() => { /* search falls back to the server */ });
+  }, [client]);
 
   useEffect(() => { player.client = client; }, [client]);
   useEffect(() => { applyTheme(theme); localStorage.setItem("sehra.theme", theme); }, [theme]);
@@ -161,6 +181,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     toast, say, menu, openMenu, playlistPicker, pickPlaylist,
     nowPlaying, setNowPlaying, queueOpen, setQueueOpen, lyricsOpen, setLyricsOpen, settingsOpen, setSettingsOpen,
     favs, isFav, toggleFav, libraryVersion, bumpLibrary: () => setLibraryVersion((v) => v + 1),
+    admin, requestDraft, setRequestDraft, requestsOpen, setRequestsOpen,
+    requestsVersion, bumpRequests: () => setRequestsVersion((v) => v + 1),
   };
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
