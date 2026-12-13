@@ -75,4 +75,6 @@ dependencies {
     implementation("androidx.camera:camera-video:$camerax")
     // SMB client for saving recordings to a shared folder on the NAS
     implementation("eu.agno3.jcifs:jcifs-ng:2.1.10")
+    // WebSocket client for the optional voice module
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
 }

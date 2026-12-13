@@ -364,6 +364,20 @@
         </div>
       </details>
       <details>
+        <summary>Voice assistant</summary>
+        <p class="note">Lets you talk to your home assistant through this phone. The phone only sends the microphone to the voice service on your NAS and plays its answers, all the thinking happens on the NAS. Off by default because it keeps the microphone and Wi-Fi busy.</p>
+        <div class="form">
+          <label>Voice assistant on</label>
+          <input type="checkbox" data-k="voiceEnabled">
+          <label>Voice service address<small>Like ws://192.168.29.105:8765</small></label>
+          <input data-k="voiceUrl" placeholder="ws://192.168.29.105:8765" autocapitalize="none" autocorrect="off">
+          <label>Voice token</label>
+          <input data-k="voiceToken" type="password" autocomplete="off">
+        </div>
+        <div class="note" id="voiceState" style="margin-top:8px"></div>
+        <div class="row"><button class="primary" onclick="save()">Save</button></div>
+      </details>
+      <details>
         <summary>Webcam for Google Meet and OBS</summary>
         <p class="note">This page shows the camera with nothing drawn on it (no name or time), at up to the frame rate below:</p>
         <p class="note"><code id="urlWebcam"></code></p>
@@ -567,6 +581,7 @@ async function refresh() {
     <div class="full"><span>Silent updates</span>${s.deviceOwner ? 'On (device owner)' : 'Off. Updates need one click on the phone.'}</div>`;
   $('installUpd').disabled = !s.updateAvailable;
   $('rmOwner').hidden = !s.deviceOwner;
+  $('voiceState').textContent = 'Status: ' + (s.voiceState || 'Off');
   $('hookResult').textContent = 'Last alert: ' + (s.webhookResult || 'none');
 }
 

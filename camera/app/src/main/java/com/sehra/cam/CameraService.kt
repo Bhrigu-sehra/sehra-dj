@@ -87,6 +87,8 @@ class CameraService : LifecycleService() {
         private set
     lateinit var notifier: Notifier
         private set
+    lateinit var voice: VoiceClient
+        private set
     private val main = Handler(Looper.getMainLooper())
     private val analysisExec = Executors.newSingleThreadExecutor()
     private lateinit var server: HttpServer
@@ -145,6 +147,7 @@ class CameraService : LifecycleService() {
         updater = Updater(this)
         peers = Peers(this)
         notifier = Notifier(this)
+        voice = VoiceClient(this)
         recordingsDir = File(getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: filesDir, "recordings").apply { mkdirs() }
         uploader = NasUploader(settings, recordingsDir)
         uploader.onResetLogin = { auth.reset(); log("Dashboard login cleared from the NAS. Open the dashboard to set a new one.") }
@@ -156,6 +159,7 @@ class CameraService : LifecycleService() {
         server.start()
         peers.start()
         grantOwnPermissions()
+        voice.sync()
         bindCamera()
         main.post(tick)
         log("Camera service started")
@@ -180,6 +184,7 @@ class CameraService : LifecycleService() {
         peers.stop()
         updater.shutdown()
         notifier.shutdown()
+        voice.stop()
         uploader.shutdown()
         analysisExec.shutdown()
         wakeLock?.let { if (it.isHeld) it.release() }
@@ -615,6 +620,7 @@ class CameraService : LifecycleService() {
 
     fun settingsChanged(keys: Set<String>) {
         if ("cameraName" in keys) peers.rename()
+        if (keys.any { it.startsWith("voice") } || "cameraName" in keys) voice.restart()
         if ("orientation" in keys) main.post { applyRotation() }
         val rebind = setOf("lens", "streamWidth", "videoQuality", "videoBitrateMbps")
         if (keys.any { it in rebind }) main.post { bindCamera() }
@@ -687,6 +693,9 @@ class CameraService : LifecycleService() {
             put("temperature", temp)
             put("heatLevel", heatLevel)
             put("secureMode", settings.bool("secureMode"))
+            put("voiceEnabled", settings.bool("voiceEnabled"))
+            put("voiceConnected", voice.isConnected)
+            put("voiceState", voice.state)
             put("webhookResult", notifier.lastResult)
             put("phoneFiles", files.size)
             put("phoneBytes", files.sumOf { it.length() })

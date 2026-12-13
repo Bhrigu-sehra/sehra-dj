@@ -56,7 +56,7 @@ case "${1:-}" in
     need_phone
     echo "Checking GitHub for the newest Sehra Cam…"
     url=$(curl -fsSL "https://api.github.com/repos/$REPO/releases?per_page=40" \
-      | grep -o '"browser_download_url": *"[^"]*/SehraCam-[0-9.]*\.apk"' | head -1 | sed -E 's/.*"(https[^"]*)"/\1/')
+      | grep -o '"browser_download_url": *"[^"]*/SehraCam-[0-9.]*\.apk"' | sed -E 's/.*"(https[^"]*)"/\1/' | sort -V | tail -1)
     [ -n "$url" ] || { echo "Couldn't find a Sehra Cam release on GitHub."; exit 1; }
     latest=$(echo "$url" | sed -E 's/.*SehraCam-([0-9.]+)\.apk/\1/')
     current=$(installed_version)

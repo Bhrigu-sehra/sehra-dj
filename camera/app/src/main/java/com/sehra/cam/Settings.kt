@@ -49,6 +49,9 @@ class Settings(context: Context) {
             Field.Num("alertCooldownSeconds", 60, 10, 3600),
             Field.Num("chargeStopAt", 100, 50, 100),   // ask n8n to switch the plug off here
             Field.Num("chargeStartAt", 40, 10, 90),    // and back on here
+            Field.Bool("voiceEnabled", false),         // optional voice module, off to save power
+            Field.Str("voiceUrl", ""),                 // ws://<nas>:8765/stream
+            Field.Str("voiceToken", "", secret = true),
         )
         private val byKey = FIELDS.associateBy { it.key }
         const val SECRET_PLACEHOLDER = "********"
