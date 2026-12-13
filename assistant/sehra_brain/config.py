@@ -1,0 +1,119 @@
+"""Loads config.toml and fills in defaults, so a small config file is enough."""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from typing import Any
+
+try:
+    import tomllib  # Python 3.11+
+except ModuleNotFoundError:  # pragma: no cover
+    import tomli as tomllib  # type: ignore
+
+BASE_DIR = Path(__file__).resolve().parent.parent  # the assistant/ folder
+
+DEFAULTS: dict[str, Any] = {
+    "server": {
+        "host": "0.0.0.0",
+        "port": 8765,
+        "token": "",
+        "data_dir": "~/.local/share/sehra",
+    },
+    "wake": {
+        # "whisper": a small Whisper model listens for the name in anything that sounds like speech.
+        # "openwakeword": a trained wake word model (much lighter on CPU, needs a model file).
+        "engine": "whisper",
+        "words": ["sehra", "sehraa", "sehera", "sera", "sara", "sarah", "sahra", "zehra", "sahara", "seira"],
+        "whisper_model": "tiny",
+        "openwakeword_model": "",
+        "openwakeword_threshold": 0.5,
+        "vad_level": 2,
+    },
+    "stt": {
+        "model": "small",
+        "language": "en",
+        "threads": 4,
+        "initial_prompt": "Hey Sehra.",
+    },
+    "tts": {
+        "voice": "en_US-lessac-medium",
+        "voices_dir": "~/.local/share/sehra/voices",
+        "speed": 1.0,
+    },
+    "claude": {
+        "command": "claude",
+        "model": "haiku",
+        "home_dir": "",  # defaults to <data_dir>/home
+        "follow_up_minutes": 5,
+        "timeout_seconds": 120,
+        "allow_shell": False,
+    },
+    "server_tools": {
+        "restartable": ["jellyfin"],
+        "docker_command": "docker",
+        "disks": ["/"],
+    },
+    "tuya": {
+        "devices_file": "~/.local/share/sehra/tuya/devices.json",
+        "aliases": {},
+    },
+    "camera": {
+        "url": "",
+        "api_key": "",
+    },
+}
+
+
+def _merge(base: dict, extra: dict) -> dict:
+    out = dict(base)
+    for k, v in extra.items():
+        if isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = _merge(out[k], v)
+        else:
+            out[k] = v
+    return out
+
+
+class Config:
+    def __init__(self, data: dict, path: Path | None):
+        self.data = data
+        self.path = path
+
+    def __getitem__(self, section: str) -> dict:
+        return self.data[section]
+
+    def path_of(self, section: str, key: str) -> Path:
+        return Path(os.path.expanduser(str(self.data[section][key])))
+
+    @property
+    def data_dir(self) -> Path:
+        p = self.path_of("server", "data_dir")
+        p.mkdir(parents=True, exist_ok=True)
+        return p
+
+    @property
+    def home_dir(self) -> Path:
+        raw = self.data["claude"].get("home_dir") or str(self.data_dir / "home")
+        p = Path(os.path.expanduser(raw))
+        p.mkdir(parents=True, exist_ok=True)
+        return p
+
+    @property
+    def base_url(self) -> str:
+        return f"http://127.0.0.1:{self.data['server']['port']}"
+
+
+def config_path() -> Path:
+    env = os.environ.get("SEHRA_CONFIG")
+    if env:
+        return Path(os.path.expanduser(env))
+    return Path(os.path.expanduser("~/.config/sehra/config.toml"))
+
+
+def load(path: Path | None = None) -> Config:
+    path = path or config_path()
+    data: dict = {}
+    if path.exists():
+        with open(path, "rb") as f:
+            data = tomllib.load(f)
+    return Config(_merge(DEFAULTS, data), path if path.exists() else None)

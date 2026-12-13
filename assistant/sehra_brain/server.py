@@ -1,0 +1,347 @@
+"""The Sehra service: WebSocket for phones, a small HTTP API, timers, and a test page.
+
+  ws  /stream?token=..&device=..      phone mic in, beeps and spoken replies out (protocol in README)
+  POST /api/ask      {"text", "channel"?, "speak_on"?}   ask Sehra, get {"text"} back
+  POST /api/say      {"text", "device"?}                 make the phone(s) say something
+  GET  /api/tts?text=...                                 a WAV of any text (used by the test page)
+  POST /api/reminders {"in_seconds", "text"}             set a reminder (used by Claude's tools)
+  GET  /api/health                                       what's connected and what it's doing
+  GET  /                                                  test page (type or talk from a browser)
+"""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import hmac
+import json
+import logging
+import os
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from aiohttp import WSMsgType, web
+
+from . import config as config_mod
+from .brain import Brain
+from .listener import VoiceSession
+from .stt import Transcriber
+from .tts import Speaker, wav_seconds
+
+log = logging.getLogger("sehra")
+STATIC = Path(__file__).parent / "static"
+
+
+@dataclass
+class Client:
+    name: str
+    ws: web.WebSocketResponse
+    session: VoiceSession
+    send_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+
+    async def send_json(self, data: dict) -> None:
+        if self.ws.closed:
+            return
+        async with self.send_lock:
+            await self.ws.send_str(json.dumps(data))
+
+    async def send_reply(self, text: str, wav: bytes) -> None:
+        if self.ws.closed:
+            return
+        async with self.send_lock:  # reply text and its audio must arrive back to back
+            await self.ws.send_str(json.dumps({"type": "reply", "text": text}))
+            await self.ws.send_bytes(wav)
+
+
+class Sehra:
+    def __init__(self, cfg: config_mod.Config):
+        self.cfg = cfg
+        self.token = str(cfg["server"]["token"])
+        self.clients: dict[str, Client] = {}
+        w, s, t = cfg["wake"], cfg["stt"], cfg["tts"]
+        self.command_stt = Transcriber(s["model"], s["language"], int(s["threads"]), s["initial_prompt"])
+        self.wake_stt = None
+        if w["engine"] == "whisper":
+            if w["whisper_model"] == s["model"]:
+                self.wake_stt = self.command_stt
+            else:
+                self.wake_stt = Transcriber(w["whisper_model"], s["language"], int(s["threads"]), s["initial_prompt"])
+        self.oww_model_path = w.get("openwakeword_model") or ""
+        self.speaker = Speaker(t["voice"], cfg.path_of("tts", "voices_dir"), float(t["speed"]))
+        self.brain = Brain(cfg)
+        self.reminders_file = cfg.data_dir / "reminders.json"
+        self.reminders: list[dict] = self._load_reminders()
+        self.next_reminder_id = max([r["id"] for r in self.reminders], default=0) + 1
+
+    # ---------- auth ----------
+    def authorised(self, request: web.Request) -> bool:
+        if not self.token:
+            return True
+        given = request.headers.get("X-Token") or request.query.get("token") or ""
+        return hmac.compare_digest(given, self.token)
+
+    @web.middleware
+    async def auth_mw(self, request: web.Request, handler):
+        if (request.path.startswith("/api") or request.path == "/stream") and request.path != "/api/ping":
+            if not self.authorised(request):
+                return web.json_response({"error": "wrong or missing token"}, status=401)
+        return await handler(request)
+
+    # ---------- speaking ----------
+    async def tts(self, text: str) -> bytes:
+        return await asyncio.get_running_loop().run_in_executor(None, self.speaker.wav, text)
+
+    async def speak(self, client: Client, text: str) -> None:
+        wav = await self.tts(text)
+        client.session.set_busy(wav_seconds(wav) + 15)
+        await client.send_reply(text, wav)
+
+    async def speak_on(self, target: str | None, text: str) -> list[str]:
+        targets = list(self.clients.values()) if not target or target == "all" else (
+            [self.clients[target]] if target in self.clients else [])
+        if not targets:
+            return []
+        wav = await self.tts(text)
+        for c in targets:
+            c.session.set_busy(wav_seconds(wav) + 15)
+            try:
+                await c.send_reply(text, wav)
+            except Exception:
+                log.exception("couldn't send to %s", c.name)
+        return [c.name for c in targets]
+
+    # ---------- voice commands ----------
+    async def handle_command(self, session: VoiceSession, text: str) -> None:
+        client = self.clients.get(session.name)
+        try:
+            reply = await self.brain.ask(text, channel=f"voice:{session.name}", source=f"voice, {session.name}")
+        except Exception as e:
+            log.exception("brain failed")
+            reply = f"Sorry, something went wrong. {str(e)[:120]}"
+            if client:
+                await client.send_json({"type": "error", "text": str(e)[:300]})
+        if not reply:
+            reply = "Done."
+        if client and not client.ws.closed:
+            await self.speak(client, reply)
+
+    def _make_session(self, name: str, ws_client_box: dict, push_to_talk: bool) -> VoiceSession:
+        async def on_event(ev: dict) -> None:
+            c = ws_client_box.get("client")
+            if c:
+                await c.send_json(ev)
+
+        async def on_command(session: VoiceSession, text: str) -> None:
+            c = ws_client_box.get("client")
+            if c:
+                await c.send_json({"type": "heard", "text": text})
+            asyncio.create_task(self.handle_command(session, text))
+
+        w = self.cfg["wake"]
+        oww = None
+        if w["engine"] == "openwakeword" and self.oww_model_path:
+            from openwakeword.model import Model  # optional dependency
+
+            oww = Model(wakeword_models=[os.path.expanduser(self.oww_model_path)], inference_framework="onnx")
+        return VoiceSession(
+            name,
+            wake_engine=w["engine"],
+            wake_words=list(w["words"]),
+            vad_level=int(w["vad_level"]),
+            wake_stt=self.wake_stt,
+            command_stt=self.command_stt,
+            oww=oww,
+            oww_threshold=float(w["openwakeword_threshold"]),
+            on_event=on_event,
+            on_command=on_command,
+            push_to_talk=push_to_talk,
+        )
+
+    async def ws_stream(self, request: web.Request) -> web.StreamResponse:
+        ws = web.WebSocketResponse(heartbeat=30, max_msg_size=8 * 1024 * 1024)
+        await ws.prepare(request)
+        name = request.query.get("device") or request.remote or "phone"
+        box: dict = {}
+        session = self._make_session(name, box, push_to_talk=request.query.get("ptt") == "1")
+        client = Client(name, ws, session)
+        box["client"] = client
+        old = self.clients.get(name)
+        self.clients[name] = client
+        if old and not old.ws.closed:
+            await old.ws.close()
+        log.info("%s connected from %s", name, request.remote)
+        pinger = asyncio.create_task(self._ping(client))
+        try:
+            async for msg in ws:
+                if msg.type == WSMsgType.BINARY:
+                    await session.feed(msg.data)
+                elif msg.type == WSMsgType.TEXT:
+                    try:
+                        data = json.loads(msg.data)
+                    except json.JSONDecodeError:
+                        continue
+                    kind = data.get("type")
+                    if kind == "played":
+                        session.done_speaking()
+                    elif kind == "hello":
+                        log.info("%s says hello: %s", name, {k: v for k, v in data.items() if k != "type"})
+                    elif kind == "ptt":
+                        if data.get("on"):
+                            await session.push_to_talk_start()
+                        elif session.state == "listening":
+                            await session.finish()
+                elif msg.type == WSMsgType.ERROR:
+                    break
+        finally:
+            pinger.cancel()
+            if self.clients.get(name) is client:
+                del self.clients[name]
+            log.info("%s disconnected", name)
+        return ws
+
+    async def _ping(self, client: Client) -> None:
+        while True:
+            await asyncio.sleep(20)
+            try:
+                await client.send_json({"type": "ping"})
+            except Exception:
+                return
+
+    # ---------- HTTP API ----------
+    async def api_ask(self, request: web.Request) -> web.Response:
+        body = await request.json()
+        text = str(body.get("text") or "").strip()
+        if not text:
+            return web.json_response({"error": "text is empty"}, status=400)
+        channel = str(body.get("channel") or "api")
+        try:
+            reply = await self.brain.ask(text, channel=channel, source=str(body.get("source") or channel))
+        except Exception as e:
+            log.exception("brain failed")
+            return web.json_response({"error": str(e)}, status=500)
+        spoken = []
+        if body.get("speak_on"):
+            spoken = await self.speak_on(str(body["speak_on"]), reply)
+        return web.json_response({"text": reply, "spoken_on": spoken})
+
+    async def api_say(self, request: web.Request) -> web.Response:
+        body = await request.json()
+        text = str(body.get("text") or "").strip()
+        if not text:
+            return web.json_response({"error": "text is empty"}, status=400)
+        devices = await self.speak_on(body.get("device"), text)
+        return web.json_response({"ok": bool(devices), "devices": devices})
+
+    async def api_tts(self, request: web.Request) -> web.Response:
+        text = request.query.get("text", "").strip()[:2000]
+        wav = await self.tts(text or "Hello, I'm Sehra.")
+        return web.Response(body=wav, content_type="audio/wav")
+
+    async def api_health(self, request: web.Request) -> web.Response:
+        return web.json_response({
+            "ok": True,
+            "devices": {n: c.session.state for n, c in self.clients.items()},
+            "wake_engine": self.cfg["wake"]["engine"],
+            "model": self.cfg["claude"]["model"],
+            "reminders": len(self.reminders),
+        })
+
+    async def api_forget_conversation(self, request: web.Request) -> web.Response:
+        body = await request.json() if request.can_read_body else {}
+        self.brain.forget(str(body.get("channel") or "api"))
+        return web.json_response({"ok": True})
+
+    async def page(self, request: web.Request) -> web.StreamResponse:
+        return web.FileResponse(STATIC / "test.html")
+
+    # ---------- reminders ----------
+    def _load_reminders(self) -> list[dict]:
+        try:
+            return json.loads(self.reminders_file.read_text())
+        except Exception:
+            return []
+
+    def _save_reminders(self) -> None:
+        self.reminders_file.write_text(json.dumps(self.reminders, indent=1))
+
+    async def api_reminder_add(self, request: web.Request) -> web.Response:
+        body = await request.json()
+        secs = float(body.get("in_seconds") or 0)
+        text = str(body.get("text") or "Reminder").strip()
+        if secs <= 0:
+            return web.json_response({"error": "in_seconds must be positive"}, status=400)
+        item = {"id": self.next_reminder_id, "at": time.time() + secs, "text": text, "device": body.get("device")}
+        self.next_reminder_id += 1
+        self.reminders.append(item)
+        self._save_reminders()
+        when = time.strftime("%I:%M %p", time.localtime(item["at"])).lstrip("0")
+        return web.json_response({"id": item["id"], "text": f"Reminder #{item['id']} set for {when}."})
+
+    async def api_reminder_list(self, request: web.Request) -> web.Response:
+        return web.json_response({"items": sorted(self.reminders, key=lambda r: r["at"])})
+
+    async def api_reminder_cancel(self, request: web.Request) -> web.Response:
+        body = await request.json()
+        rid = int(body.get("id") or 0)
+        before = len(self.reminders)
+        self.reminders = [r for r in self.reminders if r["id"] != rid]
+        self._save_reminders()
+        ok = len(self.reminders) < before
+        return web.json_response({"text": f"Cancelled reminder #{rid}." if ok else f"No reminder #{rid}."})
+
+    async def reminder_loop(self) -> None:
+        while True:
+            await asyncio.sleep(2)
+            now = time.time()
+            for r in [r for r in self.reminders if r["at"] <= now]:
+                spoken = await self.speak_on(r.get("device"), f"Reminder: {r['text']}")
+                if spoken or now - r["at"] > 600:  # nobody listening for 10 minutes: give up
+                    self.reminders = [x for x in self.reminders if x["id"] != r["id"]]
+                    self._save_reminders()
+
+    # ---------- app ----------
+    def app(self) -> web.Application:
+        app = web.Application(middlewares=[self.auth_mw])
+        app.router.add_get("/", self.page)
+        app.router.add_get("/stream", self.ws_stream)
+        app.router.add_post("/api/ask", self.api_ask)
+        app.router.add_post("/api/say", self.api_say)
+        app.router.add_get("/api/tts", self.api_tts)
+        app.router.add_get("/api/health", self.api_health)
+        app.router.add_post("/api/forget", self.api_forget_conversation)
+        app.router.add_post("/api/reminders", self.api_reminder_add)
+        app.router.add_post("/api/reminders/list", self.api_reminder_list)
+        app.router.add_post("/api/reminders/cancel", self.api_reminder_cancel)
+
+        async def start_bg(app):
+            app["reminders"] = asyncio.create_task(self.reminder_loop())
+
+        async def stop_bg(app):
+            app["reminders"].cancel()
+
+        app.on_startup.append(start_bg)
+        app.on_cleanup.append(stop_bg)
+        return app
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description="Sehra voice assistant brain")
+    ap.add_argument("--config", help="path to config.toml (default ~/.config/sehra/config.toml)")
+    ap.add_argument("--verbose", action="store_true")
+    args = ap.parse_args()
+    logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
+                        format="%(asctime)s %(name)s %(levelname)s %(message)s")
+    logging.getLogger("faster_whisper").setLevel(logging.WARNING)
+    if args.config:
+        os.environ["SEHRA_CONFIG"] = os.path.expanduser(args.config)
+    cfg = config_mod.load()
+    if cfg.path is None:
+        log.warning("No config file found at %s, using defaults", config_mod.config_path())
+    if not cfg["server"]["token"]:
+        log.warning("No token set in config.toml: anyone on your network can use Sehra")
+    sehra = Sehra(cfg)
+    web.run_app(sehra.app(), host=cfg["server"]["host"], port=int(cfg["server"]["port"]), print=None)
+
+
+if __name__ == "__main__":
+    main()
