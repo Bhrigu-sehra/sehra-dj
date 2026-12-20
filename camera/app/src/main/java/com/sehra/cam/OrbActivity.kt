@@ -54,15 +54,18 @@ class OrbActivity : Activity() {
             }
         }
 
-        private fun allowed(ctx: Context, s: Settings): Boolean {
-            if (!s.bool("wakeOrb")) return false
+        private fun allowed(ctx: Context, s: Settings) = blockReason(ctx, s) == null
+
+        /** Why the orb would not show right now, in plain words, or null when it will. */
+        fun blockReason(ctx: Context, s: Settings): String? {
+            if (!s.bool("wakeOrb")) return "switched off in Settings → Voice assistant"
             // Android only lets a background app open a screen when it may draw over other apps
-            if (!AndroidSettings.canDrawOverlays(ctx)) return false
+            if (!AndroidSettings.canDrawOverlays(ctx)) return "the phone hasn't given Sehra Cam \"Display over other apps\""
             val from = s.num("orbQuietFrom"); val to = s.num("orbQuietTo")
-            if (from == to) return true
+            if (from == to) return null
             val h = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
             val quiet = if (from < to) h in from until to else h >= from || h < to
-            return !quiet
+            return if (quiet) "quiet hours (%02d:00 to %02d:00 on the phone's clock)".format(from, to) else null
         }
     }
 

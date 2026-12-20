@@ -732,6 +732,7 @@ class CameraService : LifecycleService() {
             put("voiceConnected", voice.isConnected)
             put("voiceState", voice.state)
             put("voiceMuted", voice.muted)
+            put("orbBlocked", OrbActivity.blockReason(this@CameraService, settings) ?: "")
             put("webhookResult", notifier.lastResult)
             put("phoneFiles", files.size)
             put("phoneBytes", files.sumOf { it.length() })
