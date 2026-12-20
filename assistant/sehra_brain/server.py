@@ -6,12 +6,14 @@
   GET  /api/tts?text=...                                 a WAV of any text (used by the test page)
   POST /api/reminders {"in_seconds", "text"}             set a reminder (used by Claude's tools)
   GET  /api/health                                       what's connected and what it's doing
+  GET  /api/history?after=<id>                           conversation log + each phone's state
   GET  /                                                  test page (type or talk from a browser)
 """
 from __future__ import annotations
 
 import argparse
 import asyncio
+import collections
 import hmac
 import json
 import logging
@@ -37,6 +39,7 @@ class Client:
     name: str
     ws: web.WebSocketResponse
     session: VoiceSession
+    phase: str = "idle"
     send_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
     async def send_json(self, data: dict) -> None:
@@ -48,6 +51,7 @@ class Client:
     async def send_reply(self, text: str, wav: bytes) -> None:
         if self.ws.closed:
             return
+        self.phase = "speaking"
         async with self.send_lock:  # reply text and its audio must arrive back to back
             await self.ws.send_str(json.dumps({"type": "reply", "text": text}))
             await self.ws.send_bytes(wav)
@@ -69,6 +73,8 @@ class Sehra:
         self.oww_model_path = w.get("openwakeword_model") or ""
         self.speaker = Speaker(t["voice"], cfg.path_of("tts", "voices_dir"), float(t["speed"]))
         self.brain = Brain(cfg)
+        self.history: collections.deque[dict] = collections.deque(maxlen=200)
+        self.history_seq = 0
         self.reminders_file = cfg.data_dir / "reminders.json"
         self.reminders: list[dict] = self._load_reminders()
         self.next_reminder_id = max([r["id"] for r in self.reminders], default=0) + 1
@@ -77,8 +83,28 @@ class Sehra:
     def authorised(self, request: web.Request) -> bool:
         if not self.token:
             return True
-        given = request.headers.get("X-Token") or request.query.get("token") or ""
+        auth = request.headers.get("Authorization", "")
+        bearer = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
+        given = request.headers.get("X-Token") or bearer or request.query.get("token") or ""
         return hmac.compare_digest(given, self.token)
+
+    @web.middleware
+    async def cors_mw(self, request: web.Request, handler):
+        """The camera dashboard is served by the phone, so its Sehra tab calls this API from another origin."""
+        if request.method == "OPTIONS" and request.path.startswith("/api"):
+            resp: web.StreamResponse = web.Response(status=204)
+        else:
+            try:
+                resp = await handler(request)
+            except web.HTTPException as e:
+                resp = e
+        if request.path.startswith("/api"):
+            resp.headers["Access-Control-Allow-Origin"] = request.headers.get("Origin", "*")
+            resp.headers["Access-Control-Allow-Headers"] = "Authorization, Content-Type, X-Token"
+            resp.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
+            resp.headers["Access-Control-Max-Age"] = "600"
+            resp.headers["Vary"] = "Origin"
+        return resp
 
     @web.middleware
     async def auth_mw(self, request: web.Request, handler):
@@ -86,6 +112,27 @@ class Sehra:
             if not self.authorised(request):
                 return web.json_response({"error": "wrong or missing token"}, status=401)
         return await handler(request)
+
+    # ---------- conversation history (shown in the camera dashboard's Sehra tab) ----------
+    def log_event(self, kind: str, text: str, source: str) -> int:
+        """kind: heard (what you said), reply (what Sehra said), error, wake. Returns the entry id."""
+        self.history_seq += 1
+        role = {"heard": "user", "reply": "sehra", "error": "error", "wake": "wake"}.get(kind, kind)
+        via = "voice" if source in self.clients or source.startswith("voice") else "typed"
+        if source in ("reminder", "announcement"):
+            via = source
+        self.history.append({
+            "id": self.history_seq,
+            "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "role": role, "text": text, "source": via, "device": source,
+        })
+        return self.history_seq
+
+    def phase(self) -> str:
+        """idle | listening | thinking | speaking, for the first connected phone (or idle)."""
+        for c in self.clients.values():
+            return c.phase
+        return "idle"
 
     # ---------- speaking ----------
     async def tts(self, text: str) -> bytes:
@@ -113,21 +160,28 @@ class Sehra:
     # ---------- voice commands ----------
     async def handle_command(self, session: VoiceSession, text: str) -> None:
         client = self.clients.get(session.name)
+        self.log_event("heard", text, session.name)
         try:
             reply = await self.brain.ask(text, channel=f"voice:{session.name}", source=f"voice, {session.name}")
         except Exception as e:
             log.exception("brain failed")
+            self.log_event("error", str(e)[:300], session.name)
             reply = f"Sorry, something went wrong. {str(e)[:120]}"
             if client:
                 await client.send_json({"type": "error", "text": str(e)[:300]})
         if not reply:
             reply = "Done."
+        self.log_event("reply", reply, session.name)
         if client and not client.ws.closed:
             await self.speak(client, reply)
 
     def _make_session(self, name: str, ws_client_box: dict, push_to_talk: bool) -> VoiceSession:
         async def on_event(ev: dict) -> None:
+            if ev.get("type") == "wake":
+                self.log_event("wake", "", name)
             c = ws_client_box.get("client")
+            if c and ev.get("type") in ("wake", "thinking", "idle"):
+                c.phase = {"wake": "listening", "thinking": "thinking", "idle": "idle"}[ev["type"]]
             if c:
                 await c.send_json(ev)
 
@@ -183,6 +237,7 @@ class Sehra:
                     kind = data.get("type")
                     if kind == "played":
                         session.done_speaking()
+                        client.phase = "idle"
                     elif kind == "hello":
                         log.info("%s says hello: %s", name, {k: v for k, v in data.items() if k != "type"})
                     elif kind == "ptt":
@@ -214,15 +269,20 @@ class Sehra:
         if not text:
             return web.json_response({"error": "text is empty"}, status=400)
         channel = str(body.get("channel") or "api")
+        source = str(body.get("source") or "typed")
+        self.log_event("heard", text, source)
         try:
-            reply = await self.brain.ask(text, channel=channel, source=str(body.get("source") or channel))
+            reply = await self.brain.ask(text, channel=channel, source=source)
         except Exception as e:
             log.exception("brain failed")
+            self.log_event("error", str(e)[:300], source)
             return web.json_response({"error": str(e)}, status=500)
+        rid = self.log_event("reply", reply, source)
         spoken = []
-        if body.get("speak_on"):
-            spoken = await self.speak_on(str(body["speak_on"]), reply)
-        return web.json_response({"text": reply, "spoken_on": spoken})
+        target = body.get("speak_on") or ("all" if body.get("speak") else None)
+        if target:
+            spoken = await self.speak_on(str(target), reply)
+        return web.json_response({"text": reply, "reply": reply, "id": rid, "spoken_on": spoken})
 
     async def api_say(self, request: web.Request) -> web.Response:
         body = await request.json()
@@ -230,6 +290,7 @@ class Sehra:
         if not text:
             return web.json_response({"error": "text is empty"}, status=400)
         devices = await self.speak_on(body.get("device"), text)
+        self.log_event("reply", text, "announcement")
         return web.json_response({"ok": bool(devices), "devices": devices})
 
     async def api_tts(self, request: web.Request) -> web.Response:
@@ -244,6 +305,21 @@ class Sehra:
             "wake_engine": self.cfg["wake"]["engine"],
             "model": self.cfg["claude"]["model"],
             "reminders": len(self.reminders),
+        })
+
+    async def api_history(self, request: web.Request) -> web.Response:
+        """Conversation log, oldest first. ?after=<id> returns only newer entries; without it, the last 50."""
+        raw = request.query.get("after")
+        if raw:
+            items = [h for h in self.history if h["id"] > int(raw)]
+        else:
+            items = list(self.history)[-50:]
+        items = [h for h in items if h["role"] != "wake"]
+        return web.json_response({
+            "state": self.phase(),
+            "items": items,
+            "last_id": self.history_seq,
+            "devices": {n: c.phase for n, c in self.clients.items()},
         })
 
     async def api_forget_conversation(self, request: web.Request) -> web.Response:
@@ -295,13 +371,15 @@ class Sehra:
             now = time.time()
             for r in [r for r in self.reminders if r["at"] <= now]:
                 spoken = await self.speak_on(r.get("device"), f"Reminder: {r['text']}")
+                if spoken:
+                    self.log_event("reply", f"Reminder: {r['text']}", "reminder")
                 if spoken or now - r["at"] > 600:  # nobody listening for 10 minutes: give up
                     self.reminders = [x for x in self.reminders if x["id"] != r["id"]]
                     self._save_reminders()
 
     # ---------- app ----------
     def app(self) -> web.Application:
-        app = web.Application(middlewares=[self.auth_mw])
+        app = web.Application(middlewares=[self.cors_mw, self.auth_mw])
         app.router.add_get("/", self.page)
         app.router.add_get("/stream", self.ws_stream)
         app.router.add_post("/api/ask", self.api_ask)
@@ -309,6 +387,7 @@ class Sehra:
         app.router.add_get("/api/tts", self.api_tts)
         app.router.add_get("/api/health", self.api_health)
         app.router.add_post("/api/forget", self.api_forget_conversation)
+        app.router.add_get("/api/history", self.api_history)
         app.router.add_post("/api/reminders", self.api_reminder_add)
         app.router.add_post("/api/reminders/list", self.api_reminder_list)
         app.router.add_post("/api/reminders/cancel", self.api_reminder_cancel)

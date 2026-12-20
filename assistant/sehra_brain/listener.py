@@ -40,22 +40,49 @@ def normalise(text: str) -> list[str]:
     return re.sub(r"[^a-z0-9' ]+", " ", text.lower()).split()
 
 
+GREETINGS = {"hey", "hi", "hay", "he", "ok", "okay", "a"}
+# What Whisper writes for "Sehra" when it mishears. Only accepted right after "hey" (or glued to it),
+# so a plain "Sarah" in conversation or on TV doesn't wake Sehra.
+LOOSE = {"sarah", "sara", "sera", "zara", "sahara", "sehar", "seher", "saira", "sira", "serra", "sierra", "zehra"}
+
+
+def _sounds_like_sehra(word: str) -> bool:
+    import difflib
+
+    return word in LOOSE or difflib.SequenceMatcher(None, word, "sehra").ratio() >= 0.75
+
+
 def find_wake(text: str, words: set[str], within: int = 5) -> int | None:
-    """Index of the word after the wake word, or None."""
+    """Index of the word after the wake word, or None.
+
+    Wakes on an exact spelling of the name anywhere in the first few words, or on "hey" followed by
+    something that sounds like Sehra ("Hey Sarah"), or both glued together ("Isera", "Heysara").
+    """
     toks = normalise(text)
     for i, t in enumerate(toks[:within]):
         if t in words:
             return i + 1
+        if t in GREETINGS and i + 1 < len(toks) and _sounds_like_sehra(toks[i + 1]):
+            return i + 2
+        for g in ("hey", "hi", "i", "a", "he"):
+            if t.startswith(g) and len(t) > len(g) + 2 and _sounds_like_sehra(t[len(g):]):
+                return i + 1
     return None
 
 
 def strip_wake(text: str, words: set[str]) -> str:
     """Drop everything up to and including the wake word ("Hey Sehra, lights on" -> "lights on")."""
     raw = text.split()
-    for i, w in enumerate(raw[:6]):
-        if re.sub(r"[^a-z0-9']+", "", w.lower()) in words:
+    idx = find_wake(" ".join(raw[:8]), words, within=6)
+    if idx is None:
+        return text.strip()
+    # find_wake counts normalised tokens; map back by re-normalising each raw word
+    count = 0
+    for i, w in enumerate(raw):
+        count += len(normalise(w))
+        if count >= idx:
             return " ".join(raw[i + 1:]).strip(" ,.!?")
-    return text.strip()
+    return ""
 
 
 class VoiceSession:
