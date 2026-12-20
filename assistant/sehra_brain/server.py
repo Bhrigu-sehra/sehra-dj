@@ -115,6 +115,8 @@ class Sehra:
         self.pause_on_wake = bool(j.get("pause_on_wake", True)) and self.music.ready
         self.ducked: dict[str, dict[str, str]] = {}   # device -> {session id: song id} we paused
         self.last_command: dict[str, str] = {}
+        self.asked_back: set[str] = set()   # devices whose last reply ended with a question
+        self.listen_after_question = bool(cfg["wake"].get("listen_after_question", True))
         self.history: collections.deque[dict] = collections.deque(maxlen=200)
         self.history_seq = 0
         self.listeners: set[asyncio.Queue] = set()
@@ -205,27 +207,40 @@ class Sehra:
             if device in self.ducked:
                 self.ducked[device] = playing
         except Exception as e:  # noqa: BLE001
-            log.debug("couldn't pause music: %s", e)
+            log.warning("couldn't pause music: %s", e)
 
     async def _unduck(self, device: str) -> None:
         await asyncio.sleep(0.5)
         paused = self.ducked.pop(device, None) or {}
         said = self.last_command.pop(device, "").lower()
-        # You asked about the music itself ("pause", "next song", "play arijit"): leave it as it is now.
-        if not paused or re.search(r"\b(music|song|songs|gaana|gana|play|pause|stop|next|skip|previous|volume|"
-                                   r"louder|quieter|mute|unmute|resume|playlist|album)\b", said):
+        if not paused:
+            return
+        # You asked to pause or stop it: leave it paused. Anything else (a question, the lights,
+        # "volume up") gets the song back. "Next song" or "play X" already started something new,
+        # which the song check below notices.
+        if re.search(r"\b(pause|stop|band|mute|chup|quiet|shut)\b", said):
+            log.info("music stays paused: you said %r", said)
             return
         loop = asyncio.get_running_loop()
         try:
             players = {s["Id"]: s for s in await loop.run_in_executor(None, self.music.players)}
-            still = [sid for sid, song in paused.items() if sid in players
-                     and (players[sid].get("PlayState") or {}).get("IsPaused")
-                     and (players[sid].get("NowPlayingItem") or {}).get("Id", "") == song]
+            still, moved = [], 0
+            for sid, song in paused.items():
+                p = players.get(sid)
+                if not p:
+                    continue
+                now = (p.get("NowPlayingItem") or {}).get("Id", "")
+                if now and song and now != song:
+                    moved += 1  # a new song was started meanwhile
+                    continue
+                still.append(sid)  # Unpause is harmless if it's already playing
             if still:
                 await loop.run_in_executor(None, self.music.resume_or_pause, still, "Unpause")
                 log.info("resumed music on %d player(s)", len(still))
+            else:
+                log.info("music not resumed: %s", "a new song is playing" if moved else "player closed")
         except Exception as e:  # noqa: BLE001
-            log.debug("couldn't resume music: %s", e)
+            log.warning("couldn't resume music: %s", e)
 
     async def api_events(self, request: web.Request) -> web.StreamResponse:
         """GET /api/events?token=..  A live stream: `state` the moment Sehra wakes, thinks, speaks or
@@ -318,6 +333,8 @@ class Sehra:
         if not reply:
             reply = "Done."
         self.log_event("reply", reply, session.name)
+        if self.listen_after_question and reply.rstrip().rstrip('"\'').endswith("?"):
+            self.asked_back.add(session.name)
         if client and not client.ws.closed:
             await self.speak(client, reply)
 
@@ -424,7 +441,14 @@ class Sehra:
                     kind = data.get("type")
                     if kind == "played":
                         session.done_speaking()
-                        client.set_phase("idle")
+                        if name in self.asked_back and not self.muted and not session.push_to_talk:
+                            # Sehra asked you something: listen for the answer without "Hey Jarvis".
+                            self.asked_back.discard(name)
+                            log.info("[%s] reply was a question, listening for the answer", name)
+                            await session.start_listening(keep_audio=False)
+                        else:
+                            self.asked_back.discard(name)
+                            client.set_phase("idle")
                     elif kind == "hello":
                         log.info("%s says hello: %s", name, {k: v for k, v in data.items() if k != "type"})
                     elif kind == "ptt":

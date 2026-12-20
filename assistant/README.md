@@ -145,6 +145,7 @@ All in `~/.config/sehra/config.toml`. Restart after changes: `systemctl --user r
 | `[wake] engine` | `openwakeword` (default): a small model listens for `openwakeword_model`, near instant. `whisper`: listens for "Sehra" instead, slower and wakes up to the TV more often |
 | `[wake] openwakeword_model` | `hey_jarvis` (default), `alexa`, `hey_mycroft`, `hey_rhasspy`, or a path to your own `.onnx` |
 | `[wake] openwakeword_patience` | 2 by default: frames in a row (80 ms each) above the threshold before it wakes. Raise to 3 if music wakes it |
+| `[wake] listen_after_question` | true by default: when the reply ends with a question, the mic opens again (with a beep) for your answer, no wake word needed |
 | `[wake] openwakeword_threshold` | 0.5 by default. Raise to 0.6 or 0.7 if it wakes by mistake, lower if it misses you |
 | `[wake] words` | With the whisper engine: spellings that count as "Sehra" |
 | `[jellyfin] api_key` | Music by voice on Sehra DJ (Mac, Windows). Create it in Jellyfin: Dashboard > API Keys. `pause_on_wake` pauses the music while you talk |

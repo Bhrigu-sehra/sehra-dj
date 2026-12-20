@@ -31,6 +31,8 @@ DEFAULTS: dict[str, Any] = {
         "openwakeword_threshold": 0.5,
         # How many 80 ms frames in a row must pass the threshold. 2 or 3 cuts false wakes from music.
         "openwakeword_patience": 2,
+        # When Sehra's reply ends with a question, open the mic again (with a beep) so you can just answer.
+        "listen_after_question": True,
         "vad_level": 2,
         # Log every sentence the wake check hears. Handy when tuning, but it writes down room talk.
         "log_overheard": False,

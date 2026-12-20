@@ -157,13 +157,15 @@ class Brain:
             builtin += ["WebSearch", "WebFetch"]
         allowed += builtin
         extra = []
+        # Lives here rather than in CLAUDE.md so it reaches existing installs too.
+        notes = ["Only end a reply with a question when you really need an answer: after a question the "
+                 "microphone opens again for the reply. Never end with filler like 'Anything else?'."]
         if self.allow_web:
-            # Lives here rather than in CLAUDE.md so it reaches existing installs too.
-            extra = ["--append-system-prompt",
-                     "You are not limited to the house. For general questions (news, prices like gold or "
-                     "petrol, weather, sports, facts about people or places) use WebSearch, and WebFetch "
-                     "to read a page, then answer in one or two spoken sentences. Never say you can't "
-                     "look things up."]
+            notes.insert(0, "You are not limited to the house. For general questions (news, prices like gold or "
+                            "petrol, weather, sports, facts about people or places) use WebSearch, and WebFetch "
+                            "to read a page, then answer in one or two spoken sentences. Never say you can't "
+                            "look things up.")
+        extra = ["--append-system-prompt", " ".join(notes)]
         return [
             self.command,
             "--model", self.model,
