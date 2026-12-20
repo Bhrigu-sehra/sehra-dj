@@ -41,6 +41,7 @@ class Dashboard(private val svc: CameraService) {
             req.path.startsWith("/api/peers/") -> peerRequest(req, res)
             req.path == "/snapshot.jpg" || req.path == "/shot.jpg" -> snapshot(req, res)
             req.path == "/api/status" -> res.json(svc.status().toString())
+            req.path == "/api/voice" -> res.json(voiceInfo().toString())
             req.path == "/api/summary" -> res.json(JSONObject().put("text", svc.summary()).toString())
             req.path == "/api/apikey" && req.method == "GET" -> res.json(JSONObject().put("apiKey", svc.auth.apiKey).toString())
             req.path == "/api/apikey" && req.method == "POST" -> res.json(JSONObject().put("apiKey", svc.auth.newApiKey()).toString())
@@ -295,5 +296,20 @@ class Dashboard(private val svc: CameraService) {
             return
         }
         res.file(f, "video/mp4", req.headers["range"], req.query.containsKey("download"))
+    }
+
+    /** Where the browser can reach the Sehra voice service on the NAS: http(s) base plus the shared token. */
+    private fun voiceInfo(): JSONObject {
+        val raw = svc.settings.str("voiceUrl").trim()
+        val m = Regex("""^(wss?|https?)://([^/?#]+)""").find(raw)
+        val base = m?.let {
+            val scheme = if (it.groupValues[1] == "wss" || it.groupValues[1] == "https") "https" else "http"
+            "$scheme://${it.groupValues[2]}"
+        } ?: ""
+        return JSONObject()
+            .put("enabled", svc.settings.bool("voiceEnabled"))
+            .put("url", base)
+            .put("token", svc.settings.str("voiceToken"))
+            .put("connected", svc.voice.isConnected)
     }
 }

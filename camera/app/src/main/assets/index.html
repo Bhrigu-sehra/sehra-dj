@@ -150,6 +150,24 @@
   .setpanel summary { list-style: none; font-size: 20px; padding: 0 0 6px; cursor: default; pointer-events: none; }
   .setpanel summary::-webkit-details-marker { display: none; }
 
+  .sehra { max-width: 900px; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; }
+  .shead { display: flex; align-items: center; gap: 12px; }
+  .sstate { margin-left: auto; display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--muted); }
+  .sstate i { width: 10px; height: 10px; border-radius: 50%; background: var(--line); }
+  .sstate.idle i { background: var(--green); }
+  .sstate.listening i { background: var(--accent); animation: pulse 1s infinite; }
+  .sstate.thinking i { background: var(--amber); animation: pulse .6s infinite; }
+  .sstate.speaking i { background: #c77dff; animation: pulse .8s infinite; }
+  @keyframes pulse { 50% { opacity: .3; } }
+  .chat { display: flex; flex-direction: column; gap: 8px; min-height: 320px; max-height: calc(100vh - 330px); overflow-y: auto; padding: 4px 2px; }
+  .chat .m { max-width: 80%; padding: 9px 13px; border-radius: 14px; background: var(--panel2); border: 1px solid var(--line); white-space: pre-wrap; word-break: break-word; }
+  .chat .m.user { align-self: flex-end; background: #233a7a; border-color: var(--accent); }
+  .chat .m small { display: block; color: var(--muted); font-size: 11.5px; margin-top: 3px; }
+  .chat .empty { color: var(--muted); text-align: center; margin: auto; }
+  .ask { display: flex; gap: 10px; }
+  .ask input { max-width: none; flex: 1; }
+  .sspeak { display: flex; align-items: center; gap: 10px; cursor: pointer; }
+
   /* ---------- phones ---------- */
   @media (max-width: 980px) { main { grid-template-columns: 1fr; } .setwrap { grid-template-columns: 1fr; } .setnav { position: static; flex-direction: row; flex-wrap: wrap; } .setnav a { padding: 8px 12px; background: var(--panel); border-color: var(--line); font-size: 14px; } .setnav a.on { border-color: var(--accent); } }
   @media (max-width: 640px) {
@@ -158,7 +176,7 @@
     .pills { margin-left: 0; width: 100%; order: 3; }
     .tabs { order: 4; width: 100%; margin-left: 0; }
     .tabs a { flex: 1; text-align: center; padding: 8px 4px; }
-    main > section[data-page=recordings], main > section[data-page=settings] { padding: 14px 12px 0; }
+    main > section[data-page=recordings], main > section[data-page=sehra], main > section[data-page=settings] { padding: 14px 12px 0; }
     main { padding: 0 0 calc(24px + env(safe-area-inset-bottom, 0px)); gap: 14px; }
     main > section:first-child { padding: 0; }
     .viewer { border-radius: 0; }
@@ -225,6 +243,7 @@
   <nav class="tabs" id="tabs">
     <a href="#live" data-tab="live">Live</a>
     <a href="#recordings" data-tab="recordings">Recordings</a>
+    <a href="#sehra" data-tab="sehra">Sehra</a>
     <a href="#settings" data-tab="settings">Settings<span class="dot" id="updDot" hidden></span></a>
   </nav>
   <button class="iconbtn" onclick="logout()">Sign out</button>
@@ -307,6 +326,22 @@
         <button class="danger" id="delSel" onclick="deleteSelected()">Delete selected</button>
       </div>
       <div class="files" id="recList"></div>
+    </div>
+  </section>
+
+  <section class="wide" data-page="sehra">
+    <div class="card sehra">
+      <div class="shead">
+        <h2 style="margin:0">Sehra</h2>
+        <span class="sstate" id="sState"><i></i><b>Connecting…</b></span>
+      </div>
+      <div class="note" id="sNote" hidden></div>
+      <div class="chat" id="sChat"></div>
+      <form class="ask" onsubmit="sehraSay(event)">
+        <input id="sText" placeholder="Type to Sehra…" autocomplete="off">
+        <button class="primary" id="sSend">Send</button>
+      </form>
+      <label class="note sspeak"><input type="checkbox" id="sSpeak"> Also say the answer out loud on the phone</label>
     </div>
   </section>
 
@@ -595,7 +630,7 @@ function buildSetNav() {
 function route() {
   const [p, sub] = location.hash.replace(/^#/, '').split('/');
   const was = page;
-  page = ['live', 'recordings', 'settings'].includes(p) ? p : 'live';
+  page = ['live', 'recordings', 'sehra', 'settings'].includes(p) ? p : 'live';
   document.querySelectorAll('main [data-page]').forEach(el => el.classList.toggle('offpage', el.dataset.page !== page));
   document.querySelectorAll('#tabs a').forEach(a => a.classList.toggle('on', a.dataset.tab === page));
   if (page === 'settings') {
@@ -606,11 +641,71 @@ function route() {
     document.querySelectorAll('#setnav a').forEach(a => a.classList.toggle('on', a.dataset.sec === setSection));
   }
   if (page !== was) { if (page === 'live') startLive(); else stopLive(); }
-  if (page !== was) window.scrollTo(0, 0);
+  if (page !== was) { window.scrollTo(0, 0); if (page === 'sehra') sehraStart(); else sehraStop(); }
   else if (page === 'settings' && sub && innerWidth <= 980) $('setpanel').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 window.addEventListener('hashchange', route);
 function stopLive() { liveGen++; $('live').removeAttribute('src'); }
+
+/* ---------- Sehra (voice assistant on the NAS) ----------
+   The browser talks straight to the Sehra service on the NAS, the phone only hands over its address and token. */
+let sehra = null, sehraTimer = null, sehraLast = 0, sehraBusy = false;
+const sehraLabels = { idle: 'Ready', listening: 'Listening…', thinking: 'Thinking…', speaking: 'Speaking…' };
+function sehraSetState(st, label) { const e = $('sState'); e.className = 'sstate ' + (st || ''); e.lastElementChild.textContent = label || sehraLabels[st] || st || ''; }
+function sehraNote(html) { $('sNote').hidden = !html; $('sNote').innerHTML = html || ''; }
+async function sehraFetch(path, opts = {}) {
+  const r = await fetch(sehra.url + path, { ...opts, mode: 'cors', headers: { ...(opts.headers || {}), Authorization: 'Bearer ' + sehra.token } });
+  if (r.status === 401 || r.status === 403) throw new Error('token');
+  if (!r.ok) throw new Error(r.status);
+  return r.json();
+}
+async function sehraStart() {
+  sehraStop();
+  try { sehra = await api('/api/voice'); } catch (e) { return; }
+  if (!sehra.url) { sehraSetState('', 'Not set up'); sehraNote('Sehra isn\'t set up on this camera yet. Add the voice service address in <a href="#settings/voice-assistant">Settings → Voice assistant</a>.'); return; }
+  sehraNote('');
+  sehraPoll();
+  sehraTimer = setInterval(sehraPoll, 1500);
+}
+function sehraStop() { clearInterval(sehraTimer); sehraTimer = null; }
+async function sehraPoll() {
+  if (document.hidden || sehraBusy) return;
+  sehraBusy = true;
+  try {
+    const r = await sehraFetch('/api/history' + (sehraLast ? '?after=' + sehraLast : ''));
+    sehraNote('');
+    sehraSetState(r.state || 'idle');
+    for (const it of r.items || []) sehraAdd(it);
+    if (!$('sChat').children.length) $('sChat').innerHTML = '<div class="empty">Nothing yet. Say "Hey Sehra" near the phone, or type below.</div>';
+  } catch (e) {
+    sehraSetState('', 'Offline');
+    sehraNote(e.message === 'token' ? 'The NAS turned down the voice token. Check it in <a href="#settings/voice-assistant">Settings → Voice assistant</a>.'
+      : 'Can\'t reach Sehra on the NAS at ' + esc(sehra.url) + '. Is the Sehra service running?');
+  } finally { sehraBusy = false; }
+}
+function sehraAdd(it) {
+  if (it.id && it.id <= sehraLast) return;
+  if (it.id) sehraLast = it.id;
+  const c = $('sChat'); const stick = c.scrollTop + c.clientHeight >= c.scrollHeight - 40;
+  c.querySelector('.empty')?.remove();
+  const d = document.createElement('div');
+  d.className = 'm ' + (it.role === 'user' ? 'user' : 'sehra');
+  const when = it.ts ? new Date(it.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+  d.innerHTML = esc(it.text || '') + '<small>' + (it.role === 'user' ? (it.source === 'typed' ? 'You typed' : 'You said') : 'Sehra') + (when ? ' · ' + when : '') + '</small>';
+  c.appendChild(d);
+  if (stick) c.scrollTop = c.scrollHeight;
+}
+async function sehraSay(e) {
+  e.preventDefault();
+  const t = $('sText').value.trim(); if (!t || !sehra || !sehra.url) return;
+  $('sSend').disabled = true; sehraSetState('thinking');
+  try {
+    await sehraFetch('/api/say', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: t, speak: $('sSpeak').checked }) });
+    $('sText').value = '';
+    await sehraPoll();
+  } catch (err) { toast('Sehra didn\'t answer'); }
+  finally { $('sSend').disabled = false; $('sText').focus(); }
+}
 
 /* ---------- dashboard ---------- */
 function startApp() {
@@ -622,7 +717,7 @@ function startApp() {
   loadPeers();
   timers.push(setInterval(refresh, 1500), setInterval(loadRecordings, 15000), setInterval(loadPeers, 30000), setInterval(gridLoop, 1500));
 }
-function stopApp() { timers.forEach(clearInterval); timers = []; liveGen++; $('live').removeAttribute('src'); }
+function stopApp() { timers.forEach(clearInterval); timers = []; liveGen++; sehraStop(); $('live').removeAttribute('src'); }
 
 async function refresh() {
   try { status = await api('/api/status'); } catch (e) { if (e.message !== 'login') $('subtitle').textContent = 'Phone not reachable'; return; }
