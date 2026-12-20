@@ -5,10 +5,13 @@
 // whatever you were playing (album, playlist, radio). Starting something new replaces only that
 // second part; your own songs stay until you play them or clear them.
 //
-// Two <audio> elements take turns: while one plays, the other quietly loads the next song,
-// so the change between songs is close to gapless.
+// On Windows and Mac, two <audio> elements take turns: while one plays, the other quietly loads
+// the next song, so the change between songs is close to gapless.
+// On Android, the native player (player/native.ts) plays instead, so music keeps going with the
+// screen off. It's handed the current song plus what's coming up, and tells us when it moves on.
 
 import { BaseItem, JellyfinClient, artistLine, durationOf, imageItemId, title } from "../api/jellyfin";
+import { NativeItem, NativeState, isAndroid, native } from "./native";
 
 export type RepeatMode = "off" | "all" | "one";
 
@@ -87,6 +90,8 @@ export class Player {
   private lastReport = 0;
   private lastSave = 0;
   private failures = 0;
+  private nativeLoaded = false;
+  private upcomingTimer: number | null = null;
 
   constructor() {
     this.a = this.makeAudio();
@@ -100,7 +105,7 @@ export class Player {
       hasSaved: !!saved, savedTitle: saved?.queue[saved.index]?.title,
     };
     this.a.volume = this.b.volume = this.state.volume;
-    this.setupMediaSession();
+    if (isAndroid) this.setupNative(); else this.setupMediaSession();
     window.addEventListener("beforeunload", () => this.save());
   }
 
@@ -138,11 +143,22 @@ export class Player {
   togglePlayPause() { this.state.isPlaying ? this.pause() : this.resume(); }
 
   resume() {
+    if (isAndroid) {
+      if (!this.nativeLoaded && this.current) { this.startCurrent(this.state.currentTime); return; }
+      native.play();
+      return;
+    }
     if (!this.a.src && this.current) { this.startCurrent(this.state.currentTime); return; }
     this.a.play().catch((e) => this.fail(e));
   }
 
-  pause() { this.a.pause(); this.save(); this.reportProgress(true); }
+  pause() {
+    if (isAndroid) native.pause(); else this.a.pause();
+    this.save(); this.reportProgress(true);
+  }
+
+  /** Where we are in the current song, in seconds. */
+  private position() { return isAndroid ? this.state.currentTime : this.a.currentTime || this.state.currentTime; }
 
   next() {
     const s = this.state;
@@ -156,7 +172,7 @@ export class Player {
   previous() {
     const s = this.state;
     if (!s.queue.length) return;
-    if (this.a.currentTime > 3 || s.index === 0) { this.seek(0); return; }
+    if (this.position() > 3 || s.index === 0) { this.seek(0); return; }
     this.set({ index: s.index - 1 });
     this.startCurrent(0);
   }
@@ -180,17 +196,25 @@ export class Player {
   }
 
   seek(t: number) {
-    if (Number.isFinite(t)) { this.a.currentTime = t; this.set({ currentTime: t }); }
+    if (!Number.isFinite(t)) return;
+    if (isAndroid) native.seek(Math.max(0, t)); else this.a.currentTime = t;
+    this.set({ currentTime: t });
   }
 
   setVolume(v: number) {
     const vol = Math.min(1, Math.max(0, v));
     this.a.volume = this.b.volume = vol;
+    if (isAndroid) native.volume(vol);
     localStorage.setItem(VOL_KEY, String(vol));
     this.set({ volume: vol });
   }
 
-  setRepeat(m: RepeatMode) { this.set({ repeatMode: m }); this.a.loop = m === "one"; this.preloadNext(); this.save(); }
+  setRepeat(m: RepeatMode) {
+    this.set({ repeatMode: m });
+    this.a.loop = m === "one";
+    if (isAndroid) native.repeatOne(m === "one");
+    this.preloadNext(); this.save();
+  }
   cycleRepeat() { const m = this.state.repeatMode; this.setRepeat(m === "off" ? "all" : m === "all" ? "one" : "off"); }
 
   toggleShuffle() {
@@ -281,12 +305,14 @@ export class Player {
       repeatMode: saved.repeatMode, userCount: Math.min(saved.userCount ?? 0, Math.max(0, saved.queue.length - index - 1)),
     });
     this.a.loop = saved.repeatMode === "one";
+    if (isAndroid) native.repeatOne(saved.repeatMode === "one");
     this.startCurrent(saved.position);
   }
 
   stopAndClear() {
     if (this.current) this.reportStopped(this.current.id);
-    this.a.pause(); this.a.removeAttribute("src"); this.a.load();
+    if (isAndroid) { native.stop(); this.nativeLoaded = false; }
+    else { this.a.pause(); this.a.removeAttribute("src"); this.a.load(); }
     this.original = [];
     this.set({ queue: [], index: 0, userCount: 0, isPlaying: false, currentTime: 0, duration: 0 });
     localStorage.removeItem(SAVE_KEY);
@@ -326,6 +352,13 @@ export class Player {
     if (!cur) return;
     if (!this.client) { this.set({ error: "Not connected to a server." }); return; }
     if (this.reportedId) this.reportStopped(this.reportedId);
+    if (isAndroid) {
+      this.nativeLoaded = true;
+      this.set({ currentTime: position, duration: cur.duration ?? 0, isBuffering: true });
+      native.load([this.nativeItem(cur), ...this.upcomingTracks().map((t) => this.nativeItem(t))], position > 1 ? position : 0, true);
+      this.trackDidChange();
+      return;
+    }
     // If the spare element already loaded this song, swap to it.
     if (this.preloadedId === cur.id && this.b.src) {
       this.a.pause();
@@ -345,6 +378,7 @@ export class Player {
   }
 
   private preloadNext() {
+    if (isAndroid) { this.pushUpcoming(); return; }
     const n = this.nextIndex(this.state.index);
     const t = n === null ? undefined : this.state.queue[n];
     if (!t || !this.client) { this.preloadedId = null; this.b.removeAttribute("src"); return; }
@@ -400,15 +434,15 @@ export class Player {
 
   private reportProgress(paused: boolean) {
     const t = this.current;
-    if (t) this.client?.reportProgress(t.id, Math.round(this.a.currentTime * 1e7), paused);
+    if (t) this.client?.reportProgress(t.id, Math.round(this.position() * 1e7), paused);
   }
-  private reportStopped(id: string) { this.client?.reportStopped(id, Math.round(this.a.currentTime * 1e7)); }
+  private reportStopped(id: string) { this.client?.reportStopped(id, Math.round(this.position() * 1e7)); }
 
   private save() {
     const s = this.state;
     if (!s.queue.length) return;
     const saved: Saved = {
-      queue: s.queue, original: this.original, index: s.index, position: this.a.currentTime || s.currentTime,
+      queue: s.queue, original: this.original, index: s.index, position: this.position(),
       shuffle: s.shuffle, repeatMode: s.repeatMode, userCount: s.userCount, contextName: s.contextName,
     };
     try { localStorage.setItem(SAVE_KEY, JSON.stringify(saved)); } catch { /* full */ }
@@ -417,6 +451,90 @@ export class Player {
 
   private readSaved(): Saved | null {
     try { const raw = localStorage.getItem(SAVE_KEY); return raw ? (JSON.parse(raw) as Saved) : null; } catch { return null; }
+  }
+
+  // Android: native playback
+
+  private nativeItem(t: Track): NativeItem {
+    return {
+      id: t.id, src: this.client!.streamURL(t.id), title: t.title, artist: t.artist, album: t.album,
+      artwork: this.client!.imageURL(t.imageItemId, 512),
+    };
+  }
+
+  /** The songs after the current one, in play order (wrapping round when repeating the queue). */
+  private upcomingTracks(limit = 40): Track[] {
+    const s = this.state;
+    const out: Track[] = [];
+    let i = s.index;
+    while (out.length < limit) {
+      if (i + 1 < s.queue.length) i += 1;
+      else if (s.repeatMode === "all" && s.queue.length > 1) i = 0;
+      else break;
+      if (i === s.index) break;
+      out.push(s.queue[i]);
+    }
+    return out;
+  }
+
+  /** Tell the native player what's coming up (batched, since queue edits often come in bursts). */
+  private pushUpcoming() {
+    if (!this.nativeLoaded || !this.client) return;
+    if (this.upcomingTimer) clearTimeout(this.upcomingTimer);
+    this.upcomingTimer = window.setTimeout(() => {
+      this.upcomingTimer = null;
+      native.upcoming(this.upcomingTracks().map((t) => this.nativeItem(t)));
+    }, 120);
+  }
+
+  private setupNative() {
+    native.on<NativeState>("state", (p) => {
+      if (!this.nativeLoaded) return;
+      const wasPlaying = this.state.isPlaying;
+      this.set({
+        isPlaying: p.playing || (p.wantsToPlay && p.buffering),
+        isBuffering: p.buffering,
+        currentTime: p.position,
+        duration: p.duration > 0 ? p.duration : this.state.duration,
+      });
+      if (p.playing) this.failures = 0;
+      if (p.ended && wasPlaying) {
+        if (this.reportedId) this.reportStopped(this.reportedId);
+        this.reportedId = null;
+        this.set({ isPlaying: false });
+      }
+      const now = Date.now();
+      if (now - this.lastReport > 10_000) { this.lastReport = now; this.reportProgress(!p.playing); }
+      if (now - this.lastSave > 5_000) { this.lastSave = now; this.save(); }
+    });
+    // The native player moved on to the next song by itself (song ended, or next on the lock screen).
+    native.on<{ id: string; reason: string }>("advanced", ({ id, reason }) => {
+      if (reason === "repeat") { this.trackDidChange(); return; }
+      const s = this.state;
+      if (s.queue[s.index]?.id === id) return;
+      if (this.reportedId) this.reportStopped(this.reportedId);
+      let n = s.index;
+      let userCount = s.userCount;
+      for (let step = 0; step < s.queue.length; step++) {
+        if (n + 1 < s.queue.length) { n += 1; userCount = Math.max(0, userCount - 1); }
+        else if (s.repeatMode === "all") { n = 0; userCount = 0; }
+        else break;
+        if (s.queue[n]?.id === id) {
+          this.set({ index: n, userCount, currentTime: 0, duration: s.queue[n].duration ?? 0 });
+          this.trackDidChange();
+          this.pushUpcoming();
+          return;
+        }
+      }
+      // The queue changed under us; start over from the song after the current one.
+      this.next();
+    });
+    native.on<{ name: string }>("action", ({ name }) => {
+      if (name === "next") this.next();
+      if (name === "previous") this.previous();
+    });
+    native.on<{ message: string }>("error", ({ message }) => this.fail(new Error(message)));
+    native.volume(this.state.volume);
   }
 
   // Media keys, and the Windows / macOS "now playing" overlay

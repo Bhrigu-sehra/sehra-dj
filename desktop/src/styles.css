@@ -535,3 +535,85 @@ kbd {
 .two-col { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 24px; }
 @media (max-width: 1100px) { .two-col { grid-template-columns: minmax(0, 1fr); } }
 .track-wrap.swiping { overflow: hidden; }
+
+/* ---------- Phone (Android) ---------- */
+
+.topbar-space { height: 8px; }
+.tabbar, .mini { display: none; }
+@media (max-width: 640px) {
+  :root { --bar: 0px; }
+  body { font-size: 15px; }
+  .shell, .shell.queue-open {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto auto;
+    grid-template-areas: "main" "mini" "tabs";
+  }
+  .topbar { padding: 10px 16px 0; }
+  .page { padding: 8px 16px 28px; gap: 24px; }
+  .page-head h1 { font-size: 30px; }
+
+  .tabbar {
+    grid-area: tabs; display: grid; grid-template-columns: repeat(5, 1fr);
+    background: var(--panel); border-top: 1px solid var(--line); backdrop-filter: blur(24px);
+  }
+  .tabbar button { display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 9px 0 10px; font-size: 11px; font-weight: 650; color: var(--subtext); }
+  .tabbar button.on { color: var(--text); }
+  .tabbar button.on svg { color: var(--accent); }
+
+  .mini {
+    grid-area: mini; position: relative; display: flex; align-items: center; gap: 12px; margin: 0 8px 6px; padding: 8px 8px 8px 8px;
+    border-radius: 14px; background: var(--card-strong); box-shadow: var(--shadow); overflow: hidden; backdrop-filter: blur(24px);
+  }
+  .mini-progress { position: absolute; left: 0; bottom: 0; height: 2px; background: var(--accent); }
+  .mini-art { width: 44px; height: 44px; border-radius: 8px; flex: none; }
+  .mini-text { flex: 1; min-width: 0; }
+  .mini-title { font-weight: 750; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mini-artist { font-size: 12px; color: var(--subtext); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mini-btn { width: 42px; height: 42px; display: grid; place-items: center; border-radius: 50%; flex: none; }
+  .mini-btn:active { background: var(--hover); }
+
+  /* Quick cards two by two, artists one column of two */
+  .quick { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .quick-card { min-height: 104px; padding: 14px; border-radius: 18px; }
+  .quick-title { font-size: 16px; margin-top: 10px; }
+  .quick-sub { font-size: 12px; }
+  .shelf-row { grid-auto-columns: 140px; gap: 14px; }
+  .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 14px; }
+  .tile-play { opacity: 1; transform: none; width: 40px; height: 40px; }
+
+  /* Song rows: art, title, add to queue, more */
+  .track, .tracklist.with-album .track { grid-template-columns: auto minmax(0, 1fr) auto auto; gap: 4px; padding: 6px 4px; }
+  .track .fav, .track-album { display: none; }
+  .track .queue-add, .track .more { opacity: 1; width: 40px; height: 40px; }
+  .track-play { display: none; }
+  .two-col { grid-template-columns: minmax(0, 1fr); }
+
+  .hero { flex-direction: column; align-items: center; text-align: center; gap: 18px; }
+  .hero-art { width: min(62vw, 260px); }
+  .hero-meta, .hero-actions { justify-content: center; }
+  .artist-hero { margin-top: -50px; height: 300px; }
+  .artist-hero-text { left: 16px; right: 16px; }
+  .artist-body { padding: 18px 16px 0; }
+
+  .chips { flex-wrap: nowrap; overflow-x: auto; margin: 0 -16px; padding: 0 16px 4px; scrollbar-width: none; }
+  .chips::-webkit-scrollbar { display: none; }
+  .chips-gap { display: none; }
+  .select-pop { position: fixed; left: 12px; right: 12px; top: auto; bottom: 90px; min-width: 0; }
+
+  /* Queue and menus as full-width sheets */
+  .panel-dock { position: fixed; inset: 0; width: auto; border-radius: 0; border: 0; z-index: 45; background: var(--bg-solid); }
+  .song-menu { left: 8px !important; right: 8px; top: auto !important; bottom: 8px; width: auto; border-radius: 20px; padding: 8px 8px 12px; }
+  .song-menu .menu-item { padding: 13px 12px; font-size: 15px; }
+  .modal-back { padding: 0; place-items: end stretch; }
+  .modal, .modal.wide, .modal.small { width: 100%; max-height: 88vh; border-radius: 22px 22px 0 0; }
+  .toast { bottom: 140px; max-width: calc(100vw - 32px); }
+
+  /* Now Playing fills the phone */
+  .np-main { padding: 12px 18px 18px; }
+  .np-pill { padding: 10px 16px; }
+  .dial { width: min(78vw, 40vh); }
+  .np-titles h1 { font-size: 22px; }
+  .np-transport { gap: 28px; }
+  .np-side { top: 70px; left: 8px; right: 8px; bottom: 8px; width: auto; }
+  .np-bar button { height: 48px; }
+}

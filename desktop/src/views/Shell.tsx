@@ -57,6 +57,10 @@ export function Sidebar() {
 
 export function TopBar() {
   const { canBack, canForward, back, forward, go, route } = useApp();
+  const phone = usePhone();
+  if (phone) return canBack ? (
+    <div className="topbar"><button className="round-btn" onClick={back} aria-label="Back"><ChevronLeft size={20} /></button></div>
+  ) : <div className="topbar-space" />;
   return (
     <div className="topbar">
       <button className="round-btn" disabled={!canBack} onClick={back} aria-label="Back"><ChevronLeft size={20} /></button>
@@ -307,3 +311,59 @@ export function SettingsModal() {
 }
 
 export const mod = () => (navigator.userAgent.includes("Mac") ? "⌘" : "Ctrl");
+
+// Phone layout (Android): bottom tabs and a mini player instead of the sidebar and player bar.
+
+export function usePhone() {
+  const q = "(max-width: 640px)";
+  const [phone, setPhone] = useState(() => window.matchMedia(q).matches);
+  useEffect(() => {
+    const m = window.matchMedia(q);
+    const on = () => setPhone(m.matches);
+    m.addEventListener("change", on);
+    return () => m.removeEventListener("change", on);
+  }, []);
+  return phone;
+}
+
+export function TabBar() {
+  const { route, go, setSettingsOpen, setRequestsOpen } = useApp();
+  const tabs = [
+    { kind: "home" as const, label: "Home", icon: <HomeIcon size={22} /> },
+    { kind: "search" as const, label: "Search", icon: <SearchIcon size={22} /> },
+    { kind: "library" as const, label: "Library", icon: <LibraryIcon size={22} /> },
+  ];
+  return (
+    <nav className="tabbar">
+      {tabs.map((t) => (
+        <button key={t.kind} className={route.kind === t.kind ? "on" : ""} onClick={() => go({ kind: t.kind })}>
+          {t.icon}<span>{t.label}</span>
+        </button>
+      ))}
+      <button onClick={() => setRequestsOpen(true)}><Inbox size={22} /><span>Requests</span></button>
+      <button onClick={() => setSettingsOpen(true)}><Settings size={22} /><span>Settings</span></button>
+    </nav>
+  );
+}
+
+export function MiniPlayer() {
+  const st = usePlayer();
+  const { setNowPlaying } = useApp();
+  const cur = st.queue[st.index];
+  if (!cur) return null;
+  const p = st.duration ? Math.min(1, st.currentTime / st.duration) : 0;
+  return (
+    <div className="mini" onClick={() => setNowPlaying(true)}>
+      <div className="mini-progress" style={{ width: `${p * 100}%` }} />
+      <Artwork id={cur.imageItemId} size={120} className="mini-art" />
+      <div className="mini-text">
+        <div className="mini-title">{cur.title}</div>
+        <div className="mini-artist">{cur.artist}</div>
+      </div>
+      <button className="mini-btn" onClick={(e) => { e.stopPropagation(); player.togglePlayPause(); }} aria-label={st.isPlaying ? "Pause" : "Play"}>
+        {st.isBuffering && st.isPlaying ? <Loader2 className="spin" size={22} /> : st.isPlaying ? <Pause size={24} fill="currentColor" /> : <Play size={24} fill="currentColor" />}
+      </button>
+      <button className="mini-btn" onClick={(e) => { e.stopPropagation(); player.next(); }} aria-label="Next"><SkipForward size={22} fill="currentColor" /></button>
+    </div>
+  );
+}

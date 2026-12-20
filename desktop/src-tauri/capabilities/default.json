@@ -5,6 +5,7 @@
   "windows": ["main"],
   "permissions": [
     "core:default",
+    "sehra-audio:default",
     {
       "identifier": "http:default",
       "allow": [

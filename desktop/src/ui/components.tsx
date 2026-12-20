@@ -435,7 +435,7 @@ export function useColumns(min: number, gap: number) {
 /** Top artists as cards, filling exactly `rows` rows at the current window width. */
 export function TopArtists({ artists, rows = 2 }: { artists: BaseItem[]; rows?: number }) {
   const { open } = useApp();
-  const { ref, cols } = useColumns(210, 10);
+  const { ref, cols } = useColumns(window.innerWidth <= 640 ? 150 : 210, 10);
   return (
     <div className="top-artists" ref={ref} style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}>
       {artists.slice(0, cols * rows).map((a) => (
