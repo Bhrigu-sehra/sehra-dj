@@ -172,6 +172,10 @@ Every call needs the token, as an `X-Token` header or `?token=` in the URL. Port
 
 - Phone to server: binary frames of raw 16 kHz mono 16-bit little-endian PCM, 80 ms each
   (2560 bytes); text `{"type":"hello"}` once, `{"type":"played"}` after each reply finishes.
+- Dashboard live events: `GET /api/events?token=..` (Server-Sent Events, use `EventSource`). Sends
+  `hello` `{state, devices, last_id}` on connect, then `state` `{device, phase, state}` the moment Sehra
+  starts listening, thinking, speaking or goes idle, and `item` for each new conversation line (same
+  shape as `/api/history` items).
 - Server to phone: `{"type":"wake"}` (beep), `{"type":"thinking"}`, `{"type":"heard","text"}`,
   `{"type":"reply","text"}` followed by one binary WAV frame to play, `{"type":"error","text"}`,
   `{"type":"idle"}`, `{"type":"ping"}`.

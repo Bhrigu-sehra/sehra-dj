@@ -21,6 +21,7 @@ import os
 import re
 import time
 from datetime import datetime
+from typing import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -43,6 +44,13 @@ class Client:
     session: VoiceSession
     phase: str = "idle"
     send_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    on_phase: Callable[[str, str], None] | None = None
+
+    def set_phase(self, phase: str) -> None:
+        if phase != self.phase:
+            self.phase = phase
+            if self.on_phase:
+                self.on_phase(self.name, phase)
 
     async def send_json(self, data: dict) -> None:
         if self.ws.closed:
@@ -53,7 +61,7 @@ class Client:
     async def send_reply(self, text: str, wav: bytes) -> None:
         if self.ws.closed:
             return
-        self.phase = "speaking"
+        self.set_phase("speaking")
         async with self.send_lock:  # reply text and its audio must arrive back to back
             await self.ws.send_str(json.dumps({"type": "reply", "text": text}))
             await self.ws.send_bytes(wav)
@@ -99,6 +107,7 @@ class Sehra:
         self.brain = Brain(cfg)
         self.history: collections.deque[dict] = collections.deque(maxlen=200)
         self.history_seq = 0
+        self.listeners: set[asyncio.Queue] = set()
         self.reminders_file = cfg.data_dir / "reminders.json"
         self.reminders: list[dict] = self._load_reminders()
         self.next_reminder_id = max([r["id"] for r in self.reminders], default=0) + 1
@@ -150,7 +159,50 @@ class Sehra:
             "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             "role": role, "text": text, "source": via, "device": source,
         })
+        if role != "wake":
+            self.broadcast("item", self.history[-1])
         return self.history_seq
+
+    # ---------- live events for the dashboard (Server-Sent Events) ----------
+    def broadcast(self, event: str, data: dict) -> None:
+        for q in list(self.listeners):
+            try:
+                q.put_nowait((event, data))
+            except asyncio.QueueFull:
+                pass  # a stuck browser tab shouldn't hold anything up
+
+    def phase_changed(self, device: str, phase: str) -> None:
+        self.broadcast("state", {"device": device, "phase": phase, "state": self.phase()})
+
+    async def api_events(self, request: web.Request) -> web.StreamResponse:
+        """GET /api/events?token=..  A live stream: `state` the moment Sehra wakes, thinks, speaks or
+        goes idle, and `item` for each new line of the conversation. Use EventSource in a browser."""
+        resp = web.StreamResponse(headers={
+            "Content-Type": "text/event-stream",
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+            # Set here: headers go out at prepare(), before the CORS middleware sees the response.
+            "Access-Control-Allow-Origin": request.headers.get("Origin", "*"),
+            "Vary": "Origin",
+        })
+        await resp.prepare(request)
+        q: asyncio.Queue = asyncio.Queue(maxsize=100)
+        self.listeners.add(q)
+        try:
+            hello = {"state": self.phase(), "devices": {n: c.phase for n, c in self.clients.items()},
+                     "last_id": self.history_seq}
+            await resp.write(f"event: hello\ndata: {json.dumps(hello)}\n\n".encode())
+            while True:
+                try:
+                    event, data = await asyncio.wait_for(q.get(), timeout=15)
+                    await resp.write(f"event: {event}\ndata: {json.dumps(data)}\n\n".encode())
+                except asyncio.TimeoutError:
+                    await resp.write(b": keep-alive\n\n")
+        except (ConnectionResetError, asyncio.CancelledError, RuntimeError):
+            pass
+        finally:
+            self.listeners.discard(q)
+        return resp
 
     def phase(self) -> str:
         """idle | listening | thinking | speaking, for the first connected phone (or idle)."""
@@ -214,7 +266,7 @@ class Sehra:
                 self.log_event("wake", "", name)
             c = ws_client_box.get("client")
             if c and ev.get("type") in ("wake", "thinking", "idle"):
-                c.phase = {"wake": "listening", "thinking": "thinking", "idle": "idle"}[ev["type"]]
+                c.set_phase({"wake": "listening", "thinking": "thinking", "idle": "idle"}[ev["type"]])
             if c:
                 await c.send_json(ev)
 
@@ -287,7 +339,7 @@ class Sehra:
         name = request.query.get("device") or request.remote or "phone"
         box: dict = {}
         session = self._make_session(name, box, push_to_talk=request.query.get("ptt") == "1")
-        client = Client(name, ws, session)
+        client = Client(name, ws, session, on_phase=self.phase_changed)
         box["client"] = client
         old = self.clients.get(name)
         self.clients[name] = client
@@ -307,7 +359,7 @@ class Sehra:
                     kind = data.get("type")
                     if kind == "played":
                         session.done_speaking()
-                        client.phase = "idle"
+                        client.set_phase("idle")
                     elif kind == "hello":
                         log.info("%s says hello: %s", name, {k: v for k, v in data.items() if k != "type"})
                     elif kind == "ptt":
@@ -457,6 +509,7 @@ class Sehra:
         app.router.add_get("/api/tts", self.api_tts)
         app.router.add_get("/api/health", self.api_health)
         app.router.add_post("/api/forget", self.api_forget_conversation)
+        app.router.add_get("/api/events", self.api_events)
         app.router.add_get("/api/history", self.api_history)
         app.router.add_post("/api/reminders", self.api_reminder_add)
         app.router.add_post("/api/reminders/list", self.api_reminder_list)
