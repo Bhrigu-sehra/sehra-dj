@@ -21,12 +21,13 @@ DEFAULTS: dict[str, Any] = {
     },
     "wake": {
         # "whisper": a small Whisper model listens for the name in anything that sounds like speech.
-        # "openwakeword": a trained wake word model (much lighter on CPU, needs a model file).
+        # "openwakeword": a dedicated wake word model (much lighter on CPU, reacts at once).
         "engine": "whisper",
         # Spellings Whisper uses for "Sehra". Common words like "sara" or "sarah" cause false wakes.
         "words": ["sehra", "sehraa", "sehera", "sehrah", "zehra", "sahra"],
         "whisper_model": "tiny",
-        "openwakeword_model": "",
+        # A built-in phrase (hey_jarvis, alexa, hey_mycroft, hey_rhasspy) or a path to your own .onnx
+        "openwakeword_model": "hey_jarvis",
         "openwakeword_threshold": 0.5,
         "vad_level": 2,
         # Log every sentence the wake check hears. Handy when tuning, but it writes down room talk.

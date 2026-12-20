@@ -14,6 +14,7 @@ echo "== 2/6 Python packages (a few minutes the first time)"
 [ -d .venv ] || python3 -m venv .venv
 .venv/bin/pip install -q --upgrade pip
 .venv/bin/pip install -q -r requirements.txt
+.venv/bin/pip install -q --no-deps "openwakeword>=0.6,<0.7"
 
 echo "== 3/6 Claude Code"
 export PATH="$HOME/.local/bin:$PATH"

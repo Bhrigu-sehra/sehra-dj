@@ -8,7 +8,8 @@ States for each connected phone:
 Wake word engines:
   whisper       every burst of speech (up to ~2 s) goes through a tiny Whisper model, and Sehra wakes
                 if the name is in the first few words. Works out of the box, costs some CPU when the TV is on.
-  openwakeword  a trained "Hey Sehra" model checks every 80 ms. Very light, needs a model file.
+  openwakeword  a small dedicated model checks every 80 ms. Very light, near instant, few false wakes.
+                Built-in phrases: hey_jarvis, alexa, hey_mycroft, hey_rhasspy (or your own .onnx).
 """
 from __future__ import annotations
 
@@ -174,6 +175,8 @@ class VoiceSession:
             self.state = "idle"
             self._reset()
             self.preroll.clear()
+            if self.oww is not None:
+                self.oww.reset()
 
     async def push_to_talk_start(self) -> None:
         self.preroll.clear()

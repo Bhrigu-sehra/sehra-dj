@@ -7,10 +7,13 @@ port = 8765
 token = "CHANGE-ME"
 
 [wake]
-# "whisper" works straight away. Switch to "openwakeword" once you have a trained "Hey Sehra" model.
-engine = "whisper"
+# "openwakeword" uses a small dedicated model: near instant and few false wakes.
+# Built-in phrases: hey_jarvis, alexa, hey_mycroft, hey_rhasspy (or a path to your own .onnx).
+# "whisper" listens for "Sehra" instead, slower and wakes up to the TV more often.
+engine = "openwakeword"
+openwakeword_model = "hey_jarvis"
+# openwakeword_threshold = 0.5   # raise to 0.6 or 0.7 if it still wakes by mistake
 whisper_model = "tiny"
-# openwakeword_model = "~/.local/share/sehra/hey_sehra.onnx"
 
 [stt]
 # tiny, base, small, medium. "small" is the best balance on an i3 for Hinglish.

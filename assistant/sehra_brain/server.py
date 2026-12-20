@@ -18,6 +18,7 @@ import hmac
 import json
 import logging
 import os
+import re
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -65,12 +66,18 @@ class Sehra:
         w, s, t = cfg["wake"], cfg["stt"], cfg["tts"]
         self.command_stt = Transcriber(s["model"], s["language"], int(s["threads"]), s["initial_prompt"])
         self.wake_stt = None
-        if w["engine"] == "whisper":
+        self.wake_engine = w["engine"]
+        self.oww_model = ""
+        if self.wake_engine == "openwakeword":
+            self.oww_model = self._prepare_oww(str(w.get("openwakeword_model") or "hey_jarvis"))
+            if not self.oww_model:
+                log.error("openWakeWord isn't working, falling back to the Whisper wake word")
+                self.wake_engine = "whisper"
+        if self.wake_engine == "whisper":
             if w["whisper_model"] == s["model"]:
                 self.wake_stt = self.command_stt
             else:
                 self.wake_stt = Transcriber(w["whisper_model"], s["language"], int(s["threads"]), s["initial_prompt"])
-        self.oww_model_path = w.get("openwakeword_model") or ""
         self.speaker = Speaker(t["voice"], cfg.path_of("tts", "voices_dir"), float(t["speed"]))
         self.brain = Brain(cfg)
         self.history: collections.deque[dict] = collections.deque(maxlen=200)
@@ -193,14 +200,18 @@ class Sehra:
 
         w = self.cfg["wake"]
         oww = None
-        if w["engine"] == "openwakeword" and self.oww_model_path:
+        words = list(w["words"])
+        if self.wake_engine == "openwakeword":
             from openwakeword.model import Model  # optional dependency
 
-            oww = Model(wakeword_models=[os.path.expanduser(self.oww_model_path)], inference_framework="onnx")
+            oww = Model(wakeword_models=[self.oww_model], inference_framework="onnx")
+            # "hey_jarvis" -> also strip "jarvis" if it ends up in the command text
+            words += [p for p in re.split(r"[_\W]+", os.path.basename(self.oww_model).split("_v0")[0].lower())
+                      if p and p not in ("hey", "hi", "ok", "onnx")]
         return VoiceSession(
             name,
-            wake_engine=w["engine"],
-            wake_words=list(w["words"]),
+            wake_engine=self.wake_engine,
+            wake_words=words,
             vad_level=int(w["vad_level"]),
             wake_stt=self.wake_stt,
             command_stt=self.command_stt,
@@ -210,6 +221,37 @@ class Sehra:
             on_command=on_command,
             push_to_talk=push_to_talk,
         )
+
+    @staticmethod
+    def _prepare_oww(model: str) -> str:
+        """A path to an .onnx file, or a built-in name like "hey_jarvis" (downloaded on first use).
+        Returns what to pass to openwakeword's Model, or "" if it can't be used."""
+        try:
+            import openwakeword
+            from openwakeword import utils
+            from openwakeword.model import Model
+        except Exception as e:  # noqa: BLE001
+            log.error("openwakeword isn't installed (%s). Run: .venv/bin/pip install --no-deps openwakeword", e)
+            return ""
+        try:
+            if model.endswith(".onnx") or "/" in model:
+                path = os.path.expanduser(model)
+                if not os.path.exists(path):
+                    log.error("wake word model not found: %s", path)
+                    return ""
+                utils.download_models([])  # the shared feature models only
+            else:
+                if model not in openwakeword.MODELS:
+                    log.error("unknown built-in wake word %r, pick one of %s", model, ", ".join(openwakeword.MODELS))
+                    return ""
+                utils.download_models([model])
+                path = model
+            Model(wakeword_models=[path], inference_framework="onnx")  # load once to fail early
+            log.info("Wake word: openWakeWord %s", model)
+            return path
+        except Exception:
+            log.exception("couldn't load the openWakeWord model %r", model)
+            return ""
 
     async def ws_stream(self, request: web.Request) -> web.StreamResponse:
         ws = web.WebSocketResponse(heartbeat=30, max_msg_size=8 * 1024 * 1024)
@@ -302,7 +344,7 @@ class Sehra:
         return web.json_response({
             "ok": True,
             "devices": {n: c.session.state for n, c in self.clients.items()},
-            "wake_engine": self.cfg["wake"]["engine"],
+            "wake_engine": self.wake_engine,
             "model": self.cfg["claude"]["model"],
             "reminders": len(self.reminders),
         })

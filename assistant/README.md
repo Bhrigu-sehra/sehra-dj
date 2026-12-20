@@ -142,7 +142,10 @@ All in `~/.config/sehra/config.toml`. Restart after changes: `systemctl --user r
 | `[claude] model` | `haiku` (fast, the default) or `sonnet` (smarter, slower) |
 | `[stt] model` | `small` by default. `base` is faster, `medium` understands more but is slow on an i3 |
 | `[tts] voice` | Any [Piper voice](https://huggingface.co/rhasspy/piper-voices), downloaded on first use |
-| `[wake] words` | Spellings that count as "Sehra" (Whisper hears it in many ways) |
+| `[wake] engine` | `openwakeword` (default): a small model listens for `openwakeword_model`, near instant. `whisper`: listens for "Sehra" instead, slower and wakes up to the TV more often |
+| `[wake] openwakeword_model` | `hey_jarvis` (default), `alexa`, `hey_mycroft`, `hey_rhasspy`, or a path to your own `.onnx` |
+| `[wake] openwakeword_threshold` | 0.5 by default. Raise to 0.6 or 0.7 if it wakes by mistake, lower if it misses you |
+| `[wake] words` | With the whisper engine: spellings that count as "Sehra" |
 | `[server_tools] restartable` | Apps Sehra may restart |
 | `[claude] allow_shell` | Lets Claude run any command on the server. Powerful but risky, off by default |
 
@@ -178,5 +181,5 @@ Every call needs the token, as an `X-Token` header or `?token=` in the URL. Port
 - **"Claude Code gave no answer" or a login error:** run `claude` once by hand and `/login` again.
 - **Server tool says it couldn't ask Docker:** add yourself to the docker group,
   `sudo usermod -aG docker $USER`, log out and back in, then restart Sehra.
-- **It wakes up to the TV:** remove short spellings like `sara` from `[wake] words`.
+- **It wakes up to the TV:** use the openwakeword engine, or raise `openwakeword_threshold`.
 - **Replies are slow:** set `[stt] model = "base"`, and keep `[claude] model = "haiku"`.
