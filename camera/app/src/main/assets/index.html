@@ -129,12 +129,36 @@
     padding: 10px 18px; border-radius: 12px; opacity: 0; transition: opacity .25s; pointer-events: none; max-width: 90vw; z-index: 60; text-align: center; }
   .toast.show { opacity: 1; }
 
+  /* ---------- tabs and settings menu ---------- */
+  .tabs { display: flex; gap: 4px; background: rgba(0,0,0,.25); border-radius: 12px; padding: 4px; margin-left: 18px; }
+  .tabs a { color: #c9d2ee; text-decoration: none; padding: 7px 16px; border-radius: 9px; font-size: 14.5px; font-weight: 600; position: relative; }
+  .tabs a:hover { color: #fff; }
+  .tabs a.on { background: var(--accent); color: #fff; }
+  .tabs .dot { position: absolute; top: 5px; right: 5px; width: 8px; height: 8px; border-radius: 50%; background: var(--amber); }
+  .offpage { display: none !important; }
+  /* big monitors: scale everything up a bit so it reads like a normal screen */
+  @media (min-width: 1900px) { body { zoom: 1.25; } }
+  @media (min-width: 2400px) { body { zoom: 1.45; } }
+  .setwrap { display: grid; grid-template-columns: 270px minmax(0, 1fr); gap: 18px; align-items: start; max-width: 1150px; }
+  .setnav { display: flex; flex-direction: column; gap: 4px; position: sticky; top: 12px; }
+  .setnav a { display: block; padding: 11px 14px; border-radius: 10px; color: var(--text); text-decoration: none; border: 1px solid transparent; }
+  .setnav a:hover { background: var(--panel); border-color: var(--line); }
+  .setnav a.on { background: var(--panel2); border-color: var(--accent); }
+  .setnav a .badge { float: right; margin-left: 8px; background: var(--amber); color: #2a1a00; font-size: 11.5px; padding: 1px 8px; border-radius: 99px; font-weight: 600; }
+  .setpanel details { display: none; border: 0; padding: 0; }
+  .setpanel details.cur { display: block; }
+  .setpanel summary { list-style: none; font-size: 20px; padding: 0 0 6px; cursor: default; pointer-events: none; }
+  .setpanel summary::-webkit-details-marker { display: none; }
+
   /* ---------- phones ---------- */
-  @media (max-width: 980px) { main { grid-template-columns: 1fr; } }
+  @media (max-width: 980px) { main { grid-template-columns: 1fr; } .setwrap { grid-template-columns: 1fr; } .setnav { position: static; flex-direction: row; flex-wrap: wrap; } .setnav a { padding: 8px 12px; background: var(--panel); border-color: var(--line); font-size: 14px; } .setnav a.on { border-color: var(--accent); } }
   @media (max-width: 640px) {
     header { padding-left: calc(14px + var(--safe-l)); padding-right: calc(14px + var(--safe-r)); }
     header .titles { flex: 1; min-width: 0; }
     .pills { margin-left: 0; width: 100%; order: 3; }
+    .tabs { order: 4; width: 100%; margin-left: 0; }
+    .tabs a { flex: 1; text-align: center; padding: 8px 4px; }
+    main > section[data-page=recordings], main > section[data-page=settings] { padding: 14px 12px 0; }
     main { padding: 0 0 calc(24px + env(safe-area-inset-bottom, 0px)); gap: 14px; }
     main > section:first-child { padding: 0; }
     .viewer { border-radius: 0; }
@@ -198,12 +222,17 @@
     <h1 id="title">Sehra Cam</h1>
     <div class="sub" id="subtitle">Connecting…</div>
   </div>
+  <nav class="tabs" id="tabs">
+    <a href="#live" data-tab="live">Live</a>
+    <a href="#recordings" data-tab="recordings">Recordings</a>
+    <a href="#settings" data-tab="settings">Settings<span class="dot" id="updDot" hidden></span></a>
+  </nav>
   <button class="iconbtn" onclick="logout()">Sign out</button>
   <div class="pills" id="pills"></div>
 </header>
 
 <main>
-  <section>
+  <section data-page="live">
     <div class="viewer" id="viewer">
       <img id="live" alt="">
       <div class="msg" id="viewmsg">Starting the live view…</div>
@@ -230,7 +259,7 @@
     </div>
   </section>
 
-  <aside class="side">
+  <aside class="side" data-page="live">
     <div class="card">
       <h2>Recording</h2>
       <div class="seg" id="modeSeg">
@@ -261,14 +290,14 @@
     </div>
   </aside>
 
-  <section class="wide" id="allCams" hidden>
+  <section class="wide" id="allCams" data-page="live" hidden>
     <div class="card">
       <h2>All cameras</h2>
       <div class="grid" id="camGrid"></div>
     </div>
   </section>
 
-  <section class="wide">
+  <section class="wide" data-page="recordings">
     <div class="card">
       <h2>Recordings still on the phone</h2>
       <div class="note" id="recNote"></div>
@@ -281,9 +310,10 @@
     </div>
   </section>
 
-  <section class="wide">
-    <div class="card">
-      <h2>Settings</h2>
+  <section class="wide" data-page="settings">
+    <div class="setwrap">
+    <nav class="setnav" id="setnav"></nav>
+    <div class="card setpanel" id="setpanel">
       <details>
         <summary>Save recordings to the NAS</summary>
         <div class="form">
@@ -447,6 +477,7 @@
         <p class="note">These need your password: add <code>?key=yourpassword</code> to the end, or give the app your user name and password.</p>
       </details>
     </div>
+    </div>
   </section>
 </main>
 </div>
@@ -507,6 +538,7 @@ async function changeLogin() {
 let liveMode = null, liveGen = 0, lastPaused = null;
 const isAppleMobile = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 function startLive() {
+  if (page !== 'live') return stopLive();
   const gen = ++liveGen;
   const img = $('live');
   $('viewmsg').hidden = false; $('viewmsg').textContent = 'Starting the live view…';
@@ -548,12 +580,44 @@ async function snapLoop(gen) {
   }
 }
 
+/* ---------- pages ---------- */
+let page = 'live', setSection = '';
+function slug(t) { return t.toLowerCase().replace(/\(.*?\)/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''); }
+function buildSetNav() {
+  const nav = $('setnav'); if (nav.childElementCount) return;
+  document.querySelectorAll('#setpanel details').forEach((d, i) => {
+    const t = d.querySelector('summary').textContent.trim();
+    d.id = 'set-' + slug(t); d.open = true;
+    const a = document.createElement('a'); a.href = '#settings/' + slug(t); a.dataset.sec = slug(t); a.textContent = t;
+    nav.appendChild(a);
+  });
+}
+function route() {
+  const [p, sub] = location.hash.replace(/^#/, '').split('/');
+  const was = page;
+  page = ['live', 'recordings', 'settings'].includes(p) ? p : 'live';
+  document.querySelectorAll('main [data-page]').forEach(el => el.classList.toggle('offpage', el.dataset.page !== page));
+  document.querySelectorAll('#tabs a').forEach(a => a.classList.toggle('on', a.dataset.tab === page));
+  if (page === 'settings') {
+    buildSetNav();
+    const secs = [...document.querySelectorAll('#setpanel details')];
+    setSection = secs.some(d => d.id === 'set-' + sub) ? sub : (setSection || secs[0].id.slice(4));
+    secs.forEach(d => d.classList.toggle('cur', d.id === 'set-' + setSection));
+    document.querySelectorAll('#setnav a').forEach(a => a.classList.toggle('on', a.dataset.sec === setSection));
+  }
+  if (page !== was) { if (page === 'live') startLive(); else stopLive(); }
+  if (page !== was) window.scrollTo(0, 0);
+  else if (page === 'settings' && sub && innerWidth <= 980) $('setpanel').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+window.addEventListener('hashchange', route);
+function stopLive() { liveGen++; $('live').removeAttribute('src'); }
+
 /* ---------- dashboard ---------- */
 function startApp() {
   show('appView');
   stopApp(); lastPaused = null;
   loadSettings().then(refresh);
-  startLive();
+  page = null; route();
   loadRecordings();
   loadPeers();
   timers.push(setInterval(refresh, 1500), setInterval(loadRecordings, 15000), setInterval(loadPeers, 30000), setInterval(gridLoop, 1500));
@@ -629,6 +693,10 @@ async function refresh() {
     <div class="full"><span>Status</span>${esc(s.updateState)}</div>
     <div class="full"><span>Silent updates</span>${s.deviceOwner ? 'On (device owner)' : 'Off. Updates need one click on the phone.'}</div>`;
   $('installUpd').disabled = !s.updateAvailable;
+  $('updDot').hidden = !s.updateAvailable;
+  $('installUpd').classList.toggle('primary', !!s.updateAvailable);
+  const ua = document.querySelector('#setnav a[data-sec=updates]');
+  if (ua) ua.innerHTML = 'Updates' + (s.updateAvailable ? '<span class="badge">New</span>' : '');
   $('rmOwner').hidden = !s.deviceOwner;
   $('voiceState').textContent = 'Status: ' + (s.voiceState || 'Off');
   $('hookResult').textContent = 'Last alert: ' + (s.webhookResult || 'none');
@@ -691,7 +759,7 @@ function buildGrid() {
   $('camGrid').innerHTML = tiles.map(t => `<a class="tile" href="${esc(t.href)}" ${t.id ? 'target="_blank"' : ''}><img data-id="${esc(t.id)}" alt=""><span class="off">Loading…</span><span class="lbl">${esc(t.name)}</span></a>`).join('');
 }
 async function gridLoop() {
-  if (document.hidden || !peers.length) return;
+  if (document.hidden || !peers.length || page !== 'live') return;
   for (const img of document.querySelectorAll('#camGrid img')) {
     const id = img.dataset.id;
     try {
