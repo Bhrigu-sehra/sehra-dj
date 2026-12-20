@@ -25,8 +25,9 @@ class Updater(private val svc: CameraService) {
 
     companion object {
         private const val TAG = "Updater"
-        private const val RELEASES = "https://api.github.com/repos/bhrigu-sehra/sehra-dj/releases?per_page=40"
-        private val APK = Regex("SehraCam-1\\.0\\.(\\d+)\\.apk$")
+        private const val TAGS = "https://api.github.com/repos/bhrigu-sehra/sehra-dj/git/matching-refs/tags/camera-v"
+        private const val DOWNLOAD = "https://github.com/bhrigu-sehra/sehra-dj/releases/download"
+        private val CAM_TAG = Regex("""^refs/tags/camera-v1\.0\.(\d+)$""")
 
         fun isDeviceOwner(ctx: Context): Boolean =
             ctx.getSystemService(DevicePolicyManager::class.java).isDeviceOwnerApp(ctx.packageName)
@@ -63,6 +64,16 @@ class Updater(private val svc: CameraService) {
 
     fun shutdown() = exec.shutdownNow()
 
+    private fun get(url: String): String {
+        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 15000
+            readTimeout = 20000
+            setRequestProperty("Accept", "application/vnd.github+json")
+            setRequestProperty("User-Agent", "SehraCam")
+        }
+        return conn.inputStream.bufferedReader().use { it.readText() }
+    }
+
     fun checkAsync(install: Boolean) = exec.execute { check(install) }
 
     @Synchronized
@@ -71,29 +82,16 @@ class Updater(private val svc: CameraService) {
         working = true
         try {
             state = "Checking for updates…"
-            val conn = (URL(RELEASES).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 15000
-                readTimeout = 20000
-                setRequestProperty("Accept", "application/vnd.github+json")
-                setRequestProperty("User-Agent", "SehraCam")
-            }
-            val releases = JSONArray(conn.inputStream.bufferedReader().use { it.readText() })
+            // The repo also holds releases of other apps, so camera releases can fall off a page of
+            // "latest releases". The list of camera-v tags always has all of them.
+            val tags = JSONArray(get(TAGS))
             var best = 0
-            var bestUrl: String? = null
-            for (i in 0 until releases.length()) {
-                val r = releases.getJSONObject(i)
-                if (r.optBoolean("draft")) continue
-                val assets = r.optJSONArray("assets") ?: continue
-                for (j in 0 until assets.length()) {
-                    val a = assets.getJSONObject(j)
-                    val m = APK.find(a.optString("name")) ?: continue
-                    val n = m.groupValues[1].toInt()
-                    if (n > best) {
-                        best = n
-                        bestUrl = a.optString("browser_download_url")
-                    }
-                }
+            for (i in 0 until tags.length()) {
+                val ref = tags.getJSONObject(i).optString("ref")
+                val n = CAM_TAG.find(ref)?.groupValues?.get(1)?.toIntOrNull() ?: continue
+                if (n > best) best = n
             }
+            val bestUrl: String? = if (best > 0) "$DOWNLOAD/camera-v1.0.$best/SehraCam-1.0.$best.apk" else null
             lastCheck = System.currentTimeMillis()
             latestBuild = best
             latestUrl = bestUrl

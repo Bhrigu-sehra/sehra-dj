@@ -435,10 +435,12 @@ class CameraService : LifecycleService() {
         if (paused || videoCapture == null) return false
         val now = SystemClock.elapsedRealtime()
         if (now < manualRecordUntil) return true
+        val onMotion = lastMotionAt > 0 && now - lastMotionAt < settings.num("motionHoldSeconds") * 1000L
         return when (settings.str("recordMode")) {
             "continuous" -> true
-            "motion" -> lastMotionAt > 0 && now - lastMotionAt < settings.num("motionHoldSeconds") * 1000L
-            else -> false
+            "motion" -> onMotion
+            // Secure mode always keeps a clip of what set off the alert, even with recording off.
+            else -> settings.bool("secureMode") && onMotion
         }
     }
 
@@ -670,7 +672,8 @@ class CameraService : LifecycleService() {
             appendLine(state)
             appendLine("🔋 Battery ${s.optInt("battery")}%" + if (s.optBoolean("charging")) " (charging)" else "")
             appendLine("🌡 ${s.optDouble("temperature")}°C" + when (heatLevel) { 2 -> " (hot, live view slowed)"; 1 -> " (warm)"; else -> "" })
-            appendLine("🎥 Recording: ${s.optString("recordMode")}" + if (s.optBoolean("recording")) ", recording now" else "")
+            val mode = s.optString("recordMode").let { if (it == "off" && settings.bool("secureMode")) "on motion (secure mode)" else it }
+            appendLine("🎥 Recording: $mode" + if (s.optBoolean("recording")) ", recording now" else "")
             appendLine("🛡 Secure mode: " + when {
                 !settings.bool("secureMode") -> "off"
                 paused -> "on, but the camera is off so it can't see anything"

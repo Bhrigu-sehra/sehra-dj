@@ -238,6 +238,11 @@
         <button data-mode="motion" onclick="setMode('motion')">On motion</button>
         <button data-mode="continuous" onclick="setMode('continuous')">Always</button>
       </div>
+      <label class="toggle" style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:12px;cursor:pointer">
+        <span>🛡 Secure mode<small class="note" style="display:block">WhatsApp alert with a picture on every motion</small></span>
+        <input type="checkbox" id="secureToggle" onchange="toggleSecure(this.checked)" style="flex:none">
+      </label>
+      <div class="note" id="secureNote" hidden style="margin-top:6px"></div>
       <div class="row">
         <button id="recBtn" style="flex:1" onclick="toggleRecord()">● Record 5 minutes now</button>
       </div>
@@ -599,6 +604,11 @@ async function refresh() {
   $('torchBtn').disabled = !s.hasFlash;
   $('pauseBtn').innerHTML = s.paused ? '<span class="ic">▶</span><span>Resume</span>' : '<span class="ic">⏸</span><span>Pause</span>';
   $('secureBtn').classList.toggle('on', !!s.secureMode);
+  $('secureToggle').checked = !!s.secureMode;
+  const sn = $('secureNote');
+  sn.hidden = !s.secureMode || (!s.paused && s.recordMode !== 'off');
+  sn.textContent = s.paused ? 'The camera is off, so secure mode can\'t see anything right now.'
+    : 'Recording is Off, but secure mode still saves a clip every time it sees motion.';
   $('secureBtn').lastElementChild.textContent = s.secureMode ? 'Secure on' : 'Secure mode';
   $('motionVal').textContent = 'Motion ' + Math.round(s.motionScore * 100) + '% · last seen ' + ago(s.secondsSinceMotion);
   $('motionBar').style.width = Math.min(100, Math.round(s.motionScore * 400)) + '%';
@@ -757,7 +767,7 @@ $('viewer').addEventListener('touchend', e => { if (e.touches.length < 2) pinchS
 $('viewer').addEventListener('dblclick', () => setZoom(minZoom));
 
 function toggleTorch() { act('torch', '&on=' + (status.torch ? 0 : 1)); }
-function toggleSecure() { act('secure', '&on=' + (status.secureMode ? '0' : '1')).then(r => { if (r && r.text) toast(r.text.replace(/\*/g, '').replace(/\n/g, ' ')); if (r && r.cameraTurnedOn) setTimeout(startLive, 1500); }); }
+function toggleSecure(want) { const on = typeof want === 'boolean' ? want : !status.secureMode; act('secure', '&on=' + (on ? '1' : '0')).then(r => { if (r && r.text) toast(r.text.replace(/\*/g, '').replace(/\n/g, ' ')); if (r && r.cameraTurnedOn) setTimeout(startLive, 1500); }); }
 function togglePause() { act(status.paused ? 'resume' : 'pause').then(() => setTimeout(startLive, 1500)); }
 function toggleRecord() { status.manualRecordSecondsLeft > 0 ? act('stoprecord') : act('record', '&minutes=5'); }
 function fullscreen(on) {
