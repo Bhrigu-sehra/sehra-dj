@@ -306,6 +306,7 @@ class Sehra:
             command_stt=self.command_stt,
             oww=oww,
             oww_threshold=float(w["openwakeword_threshold"]),
+            oww_patience=int(w.get("openwakeword_patience", 2)),
             on_event=on_event,
             on_command=on_command,
             push_to_talk=push_to_talk,

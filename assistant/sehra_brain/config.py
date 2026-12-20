@@ -29,6 +29,8 @@ DEFAULTS: dict[str, Any] = {
         # A built-in phrase (hey_jarvis, alexa, hey_mycroft, hey_rhasspy) or a path to your own .onnx
         "openwakeword_model": "hey_jarvis",
         "openwakeword_threshold": 0.5,
+        # How many 80 ms frames in a row must pass the threshold. 2 or 3 cuts false wakes from music.
+        "openwakeword_patience": 2,
         "vad_level": 2,
         # Log every sentence the wake check hears. Handy when tuning, but it writes down room talk.
         "log_overheard": False,

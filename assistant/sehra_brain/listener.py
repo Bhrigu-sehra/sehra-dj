@@ -130,6 +130,7 @@ class VoiceSession:
         command_stt,             # Transcriber
         oww=None,                # openwakeword Model or None
         oww_threshold: float = 0.5,
+        oww_patience: int = 2,
         on_event: Callable[[dict], Awaitable[None]],
         on_command: Callable[["VoiceSession", str], Awaitable[None]],
         push_to_talk: bool = False,
@@ -144,6 +145,10 @@ class VoiceSession:
         self.command_stt = command_stt
         self.oww = oww
         self.oww_threshold = oww_threshold
+        self.oww_patience = max(1, oww_patience)  # frames in a row above the threshold (80 ms each)
+        self.oww_hits = 0
+        self.oww_peak = 0.0
+        self.oww_peak_at = 0.0
         self.on_event = on_event
         self.on_command = on_command
         self.push_to_talk = push_to_talk
@@ -231,9 +236,23 @@ class VoiceSession:
     async def _feed_oww(self, chunk: bytes) -> None:
         audio = np.frombuffer(chunk, dtype=np.int16)
         scores = self.oww.predict(audio)
-        if scores and max(scores.values()) >= self.oww_threshold:
+        score = max(scores.values()) if scores else 0.0
+        if score >= self.oww_threshold:
+            self.oww_hits += 1
+        else:
+            self.oww_hits = 0
+        if score > 0.1:
+            self.oww_peak = max(self.oww_peak, score)
+            self.oww_peak_at = time.time()
+        elif self.oww_peak and time.time() - self.oww_peak_at > 1.0:
+            # A burst that looked a bit like the wake word but didn't wake it. Only the score is logged.
+            log.info("[%s] near miss: score %.2f (threshold %.2f)", self.name, self.oww_peak, self.oww_threshold)
+            self.oww_peak = 0.0
+        if self.oww_hits >= self.oww_patience:
+            log.info("[%s] wake word (openwakeword, score %.2f, %d frames)", self.name, score, self.oww_hits)
             self.oww.reset()
-            log.info("[%s] wake word (openwakeword)", self.name)
+            self.oww_hits = 0
+            self.oww_peak = 0.0
             await self.start_listening(keep_audio=False)
 
     async def _feed_idle_whisper(self, chunk: bytes, dur: float, is_speech: bool) -> None:
