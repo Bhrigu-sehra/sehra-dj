@@ -28,6 +28,10 @@ class Conversation:
     last_used: float
 
 
+class NotReady(Exception):
+    """No checked, kept-warm Claude is ready yet."""
+
+
 class WarmClaude:
     """One long-running `claude -p --input-format stream-json` process.
 
@@ -40,6 +44,7 @@ class WarmClaude:
         self.proc = proc
         self.started = time.time()
         self.session_id: str | None = None
+        self.mcp_status = "unknown"  # what Claude Code reported for the Sehra tools at the last turn
         self.last_used = time.time()
         self.stderr_tail = b""
         self._err_task = asyncio.create_task(self._drain_stderr())
@@ -75,6 +80,9 @@ class WarmClaude:
                 continue
             if ev.get("session_id"):
                 self.session_id = ev["session_id"]
+            if ev.get("type") == "system" and ev.get("subtype") == "init":
+                servers = {s.get("name"): s.get("status") for s in ev.get("mcp_servers") or []}
+                self.mcp_status = str(servers.get("sehra", "missing"))
             if ev.get("type") == "result":
                 self.last_used = time.time()
                 if ev.get("is_error"):
@@ -148,6 +156,14 @@ class Brain:
         if self.allow_web:
             builtin += ["WebSearch", "WebFetch"]
         allowed += builtin
+        extra = []
+        if self.allow_web:
+            # Lives here rather than in CLAUDE.md so it reaches existing installs too.
+            extra = ["--append-system-prompt",
+                     "You are not limited to the house. For general questions (news, prices like gold or "
+                     "petrol, weather, sports, facts about people or places) use WebSearch, and WebFetch "
+                     "to read a page, then answer in one or two spoken sentences. Never say you can't "
+                     "look things up."]
         return [
             self.command,
             "--model", self.model,
@@ -155,6 +171,7 @@ class Brain:
             "--strict-mcp-config",
             # Built-in tools: web search (read only) and the shell only if you turned it on.
             "--tools", ",".join(builtin),
+            *extra,
             "--allowedTools", *allowed,
         ]
 
@@ -197,9 +214,22 @@ class Brain:
             return
 
         async def go() -> None:
+            w = None
             try:
-                self.spare = await self._start_warm()
+                w = await self._start_warm()
+                # One tiny turn so Claude Code finishes starting up and connects the Sehra tools now,
+                # not when you ask. Then check the tools really are there.
+                for attempt in range(2):
+                    await w.ask("[warm-up check, not from a person] Reply with just: OK", self.timeout)
+                    if w.mcp_status == "connected":
+                        break
+                    await asyncio.sleep(3)
+                if w.mcp_status != "connected":
+                    raise RuntimeError(f"Sehra tools are '{w.mcp_status}' in a kept-warm Claude")
+                self.spare = w
             except Exception as e:  # noqa: BLE001
+                if w:
+                    w.close()
                 log.warning("couldn't keep Claude warm (%s), using one process per question", e)
                 self.warm_enabled = False
 
@@ -219,7 +249,9 @@ class Brain:
                 w.close()  # it read an older CLAUDE.md or notes.md
                 w = None
             if w is None:
-                w = await self._start_warm()
+                # No checked spare ready: answer this one the reliable way and get a spare going.
+                self.warm_up()
+                raise NotReady()
             self.warm[channel] = w
             self.warm_up()
         try:
@@ -238,11 +270,18 @@ class Brain:
             stamp = datetime.now().strftime("%A %d %B %Y, %I:%M %p")
             prompt = f"[{stamp} | via {source}]\n{text}"
             started = time.time()
-            if self.warm_enabled:
+            # A conversation already going the one-off way stays that way, so it keeps its context.
+            use_warm = self.warm_enabled and (channel in self.warm or not resume)
+            if use_warm:
                 try:
                     reply = await self._ask_warm(channel, prompt)
+                    if "tools aren't connected" in reply.lower() or "tools aren’t connected" in reply.lower():
+                        self.forget(channel)
+                        raise RuntimeError("the kept-warm Claude lost its tools")
                     log.info("claude (warm) answered in %.1fs", time.time() - started)
                     return reply
+                except NotReady:
+                    pass
                 except Exception as e:  # noqa: BLE001
                     log.warning("warm Claude failed (%s), falling back to a one-off run", e)
                     self.warm_failures = getattr(self, "warm_failures", 0) + 1
