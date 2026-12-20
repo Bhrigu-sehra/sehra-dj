@@ -242,7 +242,8 @@ class VoiceSession:
         if self.state != "idle":
             return
         if text:
-            log.info("[%s] (wake check) heard: %r", self.name, text)
+            # Only at --verbose: otherwise every overheard sentence would end up in the system log.
+            log.debug("[%s] (wake check) heard: %r", self.name, text)
         if find_wake(text, self.words) is not None:
             log.info("[%s] wake word in: %r", self.name, text)
             # Keep the audio: "Hey Sehra, lights on" in one breath is common.

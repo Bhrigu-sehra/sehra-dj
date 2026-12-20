@@ -411,9 +411,12 @@ def main() -> None:
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
                         format="%(asctime)s %(name)s %(levelname)s %(message)s")
     logging.getLogger("faster_whisper").setLevel(logging.WARNING)
+    logging.getLogger("aiohttp.access").setLevel(logging.WARNING)
     if args.config:
         os.environ["SEHRA_CONFIG"] = os.path.expanduser(args.config)
     cfg = config_mod.load()
+    if cfg["wake"].get("log_overheard"):
+        logging.getLogger("sehra.listen").setLevel(logging.DEBUG)
     if cfg.path is None:
         log.warning("No config file found at %s, using defaults", config_mod.config_path())
     if not cfg["server"]["token"]:

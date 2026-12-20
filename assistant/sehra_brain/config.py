@@ -29,6 +29,8 @@ DEFAULTS: dict[str, Any] = {
         "openwakeword_model": "",
         "openwakeword_threshold": 0.5,
         "vad_level": 2,
+        # Log every sentence the wake check hears. Handy when tuning, but it writes down room talk.
+        "log_overheard": False,
     },
     "stt": {
         "model": "small",
