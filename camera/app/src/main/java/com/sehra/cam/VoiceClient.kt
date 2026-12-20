@@ -116,10 +116,11 @@ class VoiceClient(private val svc: CameraService) {
             override fun onMessage(ws: WebSocket, text: String) {
                 val o = try { JSONObject(text) } catch (_: Exception) { return }
                 when (o.optString("type")) {
-                    "wake" -> { tone(ToneGenerator.TONE_PROP_BEEP, 150); state = "Listening to you…" }
-                    "thinking" -> state = "Thinking…"
+                    "wake" -> { tone(ToneGenerator.TONE_PROP_BEEP, 150); state = "Listening to you…"; orb("listening") }
+                    "thinking" -> { state = "Thinking…"; orb("thinking") }
+                    "idle" -> if (player == null) orb("idle")
                     "reply" -> { lastReply = o.optString("text"); expectingWav = true }
-                    "error" -> { tone(ToneGenerator.TONE_PROP_NACK, 300); state = "Error: ${o.optString("text")}" }
+                    "error" -> { tone(ToneGenerator.TONE_PROP_NACK, 300); state = "Error: ${o.optString("text")}"; orb("idle") }
                 }
             }
 
@@ -186,6 +187,7 @@ class VoiceClient(private val svc: CameraService) {
     private fun play(ws: WebSocket, wav: ByteArray) {
         main.post {
             state = "Speaking…"
+            orb("speaking")
             val f = File(svc.cacheDir, "voice-reply.wav")
             try {
                 f.writeBytes(wav)
@@ -210,8 +212,11 @@ class VoiceClient(private val svc: CameraService) {
         ws.send(JSONObject().put("type", "played").toString())
         player?.release()
         player = null
+        orb("idle")
         state = if (connected) "Connected, listening" else state
     }
+
+    private fun orb(phase: String) = OrbActivity.update(svc, svc.settings, phase)
 
     private fun tone(type: Int, ms: Int) {
         try {

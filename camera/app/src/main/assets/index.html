@@ -483,6 +483,12 @@
           <input data-k="voiceUrl" placeholder="ws://192.168.29.105:8765" autocapitalize="none" autocorrect="off">
           <label>Voice token</label>
           <input data-k="voiceToken" type="password" autocomplete="off">
+          <label>Glowing orb on the phone screen<small>Lights the phone screen with an animated orb when it hears the wake word, then switches it off again. Uses a little battery each time.</small></label>
+          <input type="checkbox" data-k="wakeOrb">
+          <label>No orb from (hour)<small>Quiet hours, so a false wake doesn't light up the room at night. 0 to 23. Set both to the same number to show it all day.</small></label>
+          <input data-k="orbQuietFrom" type="number" inputmode="numeric" min="0" max="23">
+          <label>No orb until (hour)</label>
+          <input data-k="orbQuietTo" type="number" inputmode="numeric" min="0" max="23">
         </div>
         <div class="note" id="voiceState" style="margin-top:8px"></div>
         <div class="row"><button class="primary" onclick="save()">Save</button></div>

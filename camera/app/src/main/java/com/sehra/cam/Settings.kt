@@ -52,6 +52,9 @@ class Settings(context: Context) {
             Field.Bool("voiceEnabled", false),         // optional voice module, off to save power
             Field.Str("voiceUrl", ""),                 // ws://<nas>:8765/stream
             Field.Str("voiceToken", "", secret = true),
+            Field.Bool("wakeOrb", true),               // light the phone screen with an orb on the wake word
+            Field.Num("orbQuietFrom", 23, 0, 23),      // no orb between these hours (same number = never quiet)
+            Field.Num("orbQuietTo", 7, 0, 23),
         )
         private val byKey = FIELDS.associateBy { it.key }
         const val SECRET_PLACEHOLDER = "********"

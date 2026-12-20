@@ -4,6 +4,11 @@
         <item name="colorPrimary">#4F7CFF</item>
         <item name="colorAccent">#4F7CFF</item>
     </style>
+    <style name="Theme.SehraCam.Orb" parent="Theme.SehraCam">
+        <item name="android:windowBackground">@android:color/black</item>
+        <item name="android:windowAnimationStyle">@null</item>
+        <item name="android:windowFullscreen">true</item>
+    </style>
     <style name="BigButton" parent="Widget.AppCompat.Button">
         <item name="android:layout_width">match_parent</item>
         <item name="android:layout_height">wrap_content</item>
