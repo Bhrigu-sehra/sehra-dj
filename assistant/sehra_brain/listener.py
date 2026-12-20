@@ -34,6 +34,7 @@ WAKE_WINDOW = 2.0      # seconds of speech checked for the name at a time
 END_SILENCE = 0.8      # silence that ends a command
 WAKE_END_SILENCE = 0.35
 MAX_COMMAND = 15.0
+MIN_COMMAND_SPEECH = 0.3  # seconds of voiced audio before a command counts as started
 WAIT_FOR_COMMAND = 6.0  # after "Hey Sehra" alone, how long to wait for the command
 
 
@@ -163,6 +164,7 @@ class VoiceSession:
         self.checking = False
         self.listen_started = 0.0
         self.heard_speech = False
+        self.retried = False
         self.vad_rest = b""
         self.loop = asyncio.get_running_loop()
 
@@ -205,7 +207,9 @@ class VoiceSession:
         self.preroll.clear()
         await self.start_listening(keep_audio=False)
 
-    async def start_listening(self, keep_audio: bool) -> None:
+    async def start_listening(self, keep_audio: bool, retry: bool = False) -> None:
+        if not retry:
+            self.retried = False
         self.state = "listening"
         self.listen_started = time.time()
         if not keep_audio:
@@ -312,7 +316,10 @@ class VoiceSession:
     async def _feed_listening(self, chunk: bytes, dur: float, is_speech: bool) -> None:
         self.seg += chunk
         if is_speech:
-            self.heard_speech = True
+            self.seg_speech += dur
+            # A click or a cough right after the beep shouldn't count as "you started talking".
+            if self.seg_speech >= MIN_COMMAND_SPEECH:
+                self.heard_speech = True
             self.silence = 0.0
         else:
             self.silence += dur
@@ -346,13 +353,21 @@ class VoiceSession:
             command = strip_leading(text, self.words)
         log.info("[%s] heard %r -> command %r", self.name, text, command)
         if not command or len(normalise(command)) == 0:
-            only_name = find_wake(text, self.words) is not None if self.engine == "whisper" else bool(text.strip())
-            if only_name and not self.push_to_talk:
+            if self.engine == "whisper":
+                again = find_wake(text, self.words) is not None
+            else:
+                # Woke up but caught nothing usable (you paused, or a noise ended it early): listen once more.
+                again = not self.retried
+            if again and not self.push_to_talk:
+                self.retried = True
+                log.info("[%s] nothing usable heard, listening again", self.name)
                 # Only the name was said: listen once more for the actual command.
                 self.state = "idle"
-                await self.start_listening(keep_audio=False)
+                await self.start_listening(keep_audio=False, retry=True)  # beeps again: your cue to talk
                 return
             self.done_speaking()
+            if self.engine != "whisper" and not self.push_to_talk:
+                await self.on_event({"type": "error", "text": "Didn't catch that"})  # low tone on the phone
             await self.on_event({"type": "idle"})
             return
         await self.on_command(self, command)
