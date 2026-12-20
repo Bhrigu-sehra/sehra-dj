@@ -47,6 +47,8 @@ DEFAULTS: dict[str, Any] = {
         "voice": "en_US-lessac-medium",
         "voices_dir": "~/.local/share/sehra/voices",
         "speed": 1.0,
+        # Speaker number for voices with many speakers (the number in brackets on the Piper samples page).
+        "speaker": -1,
     },
     "claude": {
         "command": "claude",

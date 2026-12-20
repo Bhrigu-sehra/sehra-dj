@@ -106,7 +106,8 @@ class Sehra:
                 self.wake_stt = self.command_stt
             else:
                 self.wake_stt = Transcriber(w["whisper_model"], s["language"], int(s["threads"]), s["initial_prompt"])
-        self.speaker = Speaker(t["voice"], cfg.path_of("tts", "voices_dir"), float(t["speed"]))
+        self.speaker = Speaker(t["voice"], cfg.path_of("tts", "voices_dir"), float(t["speed"]),
+                               int(t["speaker"]) if int(t.get("speaker", -1)) >= 0 else None)
         self.brain = Brain(cfg)
         self.history: collections.deque[dict] = collections.deque(maxlen=200)
         self.history_seq = 0

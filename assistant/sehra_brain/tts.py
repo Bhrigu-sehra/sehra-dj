@@ -41,13 +41,14 @@ def clean_for_speech(text: str) -> str:
 
 
 class Speaker:
-    def __init__(self, voice: str, voices_dir: Path, speed: float = 1.0):
+    def __init__(self, voice: str, voices_dir: Path, speed: float = 1.0, speaker: int | None = None):
         voices_dir.mkdir(parents=True, exist_ok=True)
         model = Path(voice) if voice.endswith(".onnx") else voices_dir / f"{voice}.onnx"
         if not model.exists():
             _download(voice, voices_dir)
         self.voice = PiperVoice.load(str(model))
         self.speed = speed
+        self.speaker = speaker  # for voices with many speakers, like en_GB-vctk-medium
         self.lock = threading.Lock()
 
     def wav(self, text: str) -> bytes:
@@ -55,8 +56,8 @@ class Speaker:
         buf = io.BytesIO()
         with self.lock, wave.open(buf, "wb") as wf:
             syn = None
-            if SynthesisConfig is not None and self.speed and self.speed != 1.0:
-                syn = SynthesisConfig(length_scale=1.0 / self.speed)
+            if SynthesisConfig is not None and ((self.speed and self.speed != 1.0) or self.speaker is not None):
+                syn = SynthesisConfig(length_scale=1.0 / (self.speed or 1.0), speaker_id=self.speaker)
             if hasattr(self.voice, "synthesize_wav"):
                 self.voice.synthesize_wav(text, wf, syn_config=syn)
             else:  # piper-tts 1.2
