@@ -117,7 +117,9 @@ class VoiceSession:
         on_event: Callable[[dict], Awaitable[None]],
         on_command: Callable[["VoiceSession", str], Awaitable[None]],
         push_to_talk: bool = False,
+        beam_size: int = 1,
     ):
+        self.beam_size = beam_size
         self.name = name
         self.engine = wake_engine
         self.words = {w.lower() for w in wake_words}
@@ -299,7 +301,10 @@ class VoiceSession:
         audio = bytes(self.seg)
         self.set_busy(120)
         await self.on_event({"type": "thinking"})
-        text = await self.loop.run_in_executor(None, self.command_stt.transcribe, audio, 2)
+        t = time.time()
+        text = await self.loop.run_in_executor(None, self.command_stt.transcribe, audio, self.beam_size)
+        log.info("[%s] speech to text took %.1fs for %.1fs of audio", self.name, time.time() - t,
+                 len(audio) / BYTES_PER_SEC)
         command = strip_wake(text, self.words)
         log.info("[%s] heard %r -> command %r", self.name, text, command)
         if not command or len(normalise(command)) == 0:

@@ -146,6 +146,8 @@ All in `~/.config/sehra/config.toml`. Restart after changes: `systemctl --user r
 | `[wake] openwakeword_model` | `hey_jarvis` (default), `alexa`, `hey_mycroft`, `hey_rhasspy`, or a path to your own `.onnx` |
 | `[wake] openwakeword_threshold` | 0.5 by default. Raise to 0.6 or 0.7 if it wakes by mistake, lower if it misses you |
 | `[wake] words` | With the whisper engine: spellings that count as "Sehra" |
+| `[claude] keep_warm` | `true` (default) keeps Claude Code running between questions so answers start sooner |
+| `[stt] beam_size` | 1 (default, fastest). Higher can be a little more accurate but slower |
 | `[server_tools] restartable` | Apps Sehra may restart |
 | `[claude] allow_shell` | Lets Claude run any command on the server. Powerful but risky, off by default |
 

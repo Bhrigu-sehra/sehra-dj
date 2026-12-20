@@ -28,6 +28,67 @@ class Conversation:
     last_used: float
 
 
+class WarmClaude:
+    """One long-running `claude -p --input-format stream-json` process.
+
+    Starting Claude Code and Sehra's tools takes a few seconds on the NAS. A warm process has
+    already done that, so a question only pays for the model's own answer. Each process is one
+    conversation: follow-ups go to the same process, a new conversation takes a fresh one.
+    """
+
+    def __init__(self, proc: asyncio.subprocess.Process):
+        self.proc = proc
+        self.started = time.time()
+        self.session_id: str | None = None
+        self.last_used = time.time()
+        self.stderr_tail = b""
+        self._err_task = asyncio.create_task(self._drain_stderr())
+
+    async def _drain_stderr(self) -> None:
+        assert self.proc.stderr
+        while True:
+            chunk = await self.proc.stderr.read(4096)
+            if not chunk:
+                return
+            self.stderr_tail = (self.stderr_tail + chunk)[-2000:]
+
+    @property
+    def alive(self) -> bool:
+        return self.proc.returncode is None
+
+    async def ask(self, prompt: str, timeout: float) -> str:
+        assert self.proc.stdin and self.proc.stdout
+        msg = {"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": prompt}]}}
+        self.proc.stdin.write((json.dumps(msg) + "\n").encode())
+        await self.proc.stdin.drain()
+        deadline = time.time() + timeout
+        while True:
+            left = deadline - time.time()
+            if left <= 0:
+                raise RuntimeError("Claude took too long to answer")
+            line = await asyncio.wait_for(self.proc.stdout.readline(), timeout=left)
+            if not line:
+                raise RuntimeError("Claude Code stopped: " + self.stderr_tail.decode(errors="replace")[-300:])
+            try:
+                ev = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if ev.get("session_id"):
+                self.session_id = ev["session_id"]
+            if ev.get("type") == "result":
+                self.last_used = time.time()
+                if ev.get("is_error"):
+                    raise RuntimeError(str(ev.get("result") or "Claude Code failed"))
+                return str(ev.get("result") or "").strip()
+
+    def close(self) -> None:
+        if self.alive:
+            try:
+                self.proc.kill()
+            except ProcessLookupError:
+                pass
+
+
 class Brain:
     def __init__(self, cfg: Config):
         self.cfg = cfg
@@ -40,6 +101,11 @@ class Brain:
         self.home = cfg.home_dir
         self.conversations: dict[str, Conversation] = {}
         self.lock = asyncio.Lock()
+        # Keep Claude Code running between questions (much faster). Turns itself off if it fails.
+        self.warm_enabled = bool(c.get("keep_warm", True))
+        self.warm: dict[str, WarmClaude] = {}
+        self.spare: WarmClaude | None = None
+        self._spare_task: asyncio.Task | None = None
         self._prepare_home()
         self.mcp_config = self._write_mcp_config()
 
@@ -69,6 +135,94 @@ class Brain:
 
     def forget(self, channel: str) -> None:
         self.conversations.pop(channel, None)
+        w = self.warm.pop(channel, None)
+        if w:
+            w.close()
+
+    def _base_cmd(self) -> list[str]:
+        allowed = ["mcp__sehra"]
+        if self.allow_shell:
+            allowed.append("Bash")
+        return [
+            self.command,
+            "--model", self.model,
+            "--mcp-config", str(self.mcp_config),
+            "--strict-mcp-config",
+            # Built-in tools: none, or only the shell if you turned it on.
+            "--tools", "Bash" if self.allow_shell else "",
+            "--allowedTools", *allowed,
+        ]
+
+    @staticmethod
+    def _env() -> dict:
+        # Wait for Sehra's tools to connect before the first turn. Without this, older Claude Code
+        # versions start answering before the tools are ready and Claude has nothing to call.
+        return {**os.environ, "MCP_CONNECTION_NONBLOCKING": "0", "MCP_CONNECT_TIMEOUT_MS": "20000"}
+
+    async def _start_warm(self) -> WarmClaude:
+        cmd = self._base_cmd() + ["-p", "--input-format", "stream-json", "--output-format", "stream-json",
+                                  "--verbose"]
+        proc = await asyncio.create_subprocess_exec(
+            *cmd, cwd=str(self.home), env=self._env(),
+            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+            limit=16 * 1024 * 1024,
+        )
+        return WarmClaude(proc)
+
+    def close_all(self) -> None:
+        for w in list(self.warm.values()) + ([self.spare] if self.spare else []):
+            w.close()
+        self.warm.clear()
+        self.spare = None
+
+    def _home_changed_since(self, t: float) -> bool:
+        for f in ("CLAUDE.md", "notes.md"):
+            try:
+                if (self.home / f).stat().st_mtime > t:
+                    return True
+            except OSError:
+                pass
+        return False
+
+    def warm_up(self) -> None:
+        """Start a spare Claude in the background so the next new conversation doesn't wait."""
+        if not self.warm_enabled or (self.spare and self.spare.alive):
+            return
+        if self._spare_task and not self._spare_task.done():
+            return
+
+        async def go() -> None:
+            try:
+                self.spare = await self._start_warm()
+            except Exception as e:  # noqa: BLE001
+                log.warning("couldn't keep Claude warm (%s), using one process per question", e)
+                self.warm_enabled = False
+
+        self._spare_task = asyncio.create_task(go())
+
+    async def _ask_warm(self, channel: str, prompt: str) -> str:
+        now = time.time()
+        w = self.warm.get(channel)
+        if w and (not w.alive or now - w.last_used >= self.follow_up):
+            w.close()
+            w = None
+        if w is None:
+            if self._spare_task and not self._spare_task.done():
+                await self._spare_task
+            w, self.spare = (self.spare, None) if self.spare and self.spare.alive else (None, self.spare)
+            if w is not None and self._home_changed_since(w.started):
+                w.close()  # it read an older CLAUDE.md or notes.md
+                w = None
+            if w is None:
+                w = await self._start_warm()
+            self.warm[channel] = w
+            self.warm_up()
+        try:
+            return await w.ask(prompt, self.timeout)
+        except Exception:
+            self.warm.pop(channel, None)
+            w.close()
+            raise
 
     async def ask(self, text: str, channel: str = "voice", source: str = "voice") -> str:
         """Ask Claude. A follow-up on the same channel within a few minutes continues the conversation."""
@@ -78,6 +232,18 @@ class Brain:
             resume = conv.session_id if conv and now - conv.last_used < self.follow_up else None
             stamp = datetime.now().strftime("%A %d %B %Y, %I:%M %p")
             prompt = f"[{stamp} | via {source}]\n{text}"
+            started = time.time()
+            if self.warm_enabled:
+                try:
+                    reply = await self._ask_warm(channel, prompt)
+                    log.info("claude (warm) answered in %.1fs", time.time() - started)
+                    return reply
+                except Exception as e:  # noqa: BLE001
+                    log.warning("warm Claude failed (%s), falling back to a one-off run", e)
+                    self.warm_failures = getattr(self, "warm_failures", 0) + 1
+                    if self.warm_failures >= 2:
+                        log.warning("turning off keep_warm after repeated failures")
+                        self.warm_enabled = False
             try:
                 reply, session_id = await self._run(prompt, resume)
             except Exception as e:
@@ -91,25 +257,11 @@ class Brain:
             return reply
 
     async def _run(self, prompt: str, resume: str | None) -> tuple[str, str | None]:
-        allowed = ["mcp__sehra"]
-        if self.allow_shell:
-            allowed.append("Bash")
-        cmd = [
-            self.command, "-p", prompt,
-            "--output-format", "json",
-            "--model", self.model,
-            "--mcp-config", str(self.mcp_config),
-            "--strict-mcp-config",
-            # Built-in tools: none, or only the shell if you turned it on.
-            "--tools", "Bash" if self.allow_shell else "",
-            "--allowedTools", *allowed,
-        ]
+        cmd = self._base_cmd() + ["-p", prompt, "--output-format", "json"]
         if resume:
             cmd += ["--resume", resume]
         started = time.time()
-        # Wait for Sehra's tools to connect before the first turn. Without this, older Claude Code
-        # versions start answering before the tools are ready and Claude has nothing to call.
-        env = {**os.environ, "MCP_CONNECTION_NONBLOCKING": "0", "MCP_CONNECT_TIMEOUT_MS": "20000"}
+        env = self._env()
         proc = await asyncio.create_subprocess_exec(
             *cmd,
             cwd=str(self.home),

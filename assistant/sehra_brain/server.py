@@ -20,6 +20,7 @@ import logging
 import os
 import re
 import time
+from datetime import datetime
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -56,6 +57,22 @@ class Client:
         async with self.send_lock:  # reply text and its audio must arrive back to back
             await self.ws.send_str(json.dumps({"type": "reply", "text": text}))
             await self.ws.send_bytes(wav)
+
+
+_TIME_Q = re.compile(r"^(what('s| is)? (the )?time( is it)?( now)?|what time is it( now)?|time (kya|kitna) (hua|hai)( hai)?|kitne baje( hai)?( hain)?|kya time (hua|hai)( hai)?|tell me the time)$")
+_DATE_Q = re.compile(r"^(what('s| is)? (the |today's )?date( today)?|what day is (it )?(today)?|aaj (kya|kaun sa) (din|date|tarikh) hai)$")
+
+
+def quick_answer(text: str) -> str | None:
+    """Answer the time and date questions right away, without a trip to Claude."""
+    q = re.sub(r"[^a-z' ]", "", text.lower()).strip()
+    q = re.sub(r"^(please |so |okay |ok |and )+|( please)$", "", q).strip()
+    now = datetime.now()
+    if _TIME_Q.match(q):
+        return "It's " + now.strftime("%I:%M %p").lstrip("0") + "."
+    if _DATE_Q.match(q):
+        return "It's " + now.strftime("%A, %d %B").replace(" 0", " ") + "."
+    return None
 
 
 class Sehra:
@@ -146,7 +163,9 @@ class Sehra:
         return await asyncio.get_running_loop().run_in_executor(None, self.speaker.wav, text)
 
     async def speak(self, client: Client, text: str) -> None:
+        t = time.time()
         wav = await self.tts(text)
+        log.info("speech made in %.1fs", time.time() - t)
         client.session.set_busy(wav_seconds(wav) + 15)
         await client.send_reply(text, wav)
 
@@ -168,6 +187,13 @@ class Sehra:
     async def handle_command(self, session: VoiceSession, text: str) -> None:
         client = self.clients.get(session.name)
         self.log_event("heard", text, session.name)
+        quick = quick_answer(text)
+        if quick:
+            log.info("answered locally, no Claude needed")
+            self.log_event("reply", quick, session.name)
+            if client and not client.ws.closed:
+                await self.speak(client, quick)
+            return
         try:
             reply = await self.brain.ask(text, channel=f"voice:{session.name}", source=f"voice, {session.name}")
         except Exception as e:
@@ -220,6 +246,7 @@ class Sehra:
             on_event=on_event,
             on_command=on_command,
             push_to_talk=push_to_talk,
+            beam_size=int(self.cfg["stt"].get("beam_size", 1)),
         )
 
     @staticmethod
@@ -436,9 +463,11 @@ class Sehra:
 
         async def start_bg(app):
             app["reminders"] = asyncio.create_task(self.reminder_loop())
+            self.brain.warm_up()
 
         async def stop_bg(app):
             app["reminders"].cancel()
+            self.brain.close_all()
 
         app.on_startup.append(start_bg)
         app.on_cleanup.append(stop_bg)

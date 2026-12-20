@@ -37,6 +37,8 @@ DEFAULTS: dict[str, Any] = {
         "model": "small",
         "language": "en",
         "threads": 4,
+        # 1 is fastest. 2 to 5 can be a little more accurate but slower on an i3.
+        "beam_size": 1,
         "initial_prompt": "Hey Sehra.",
     },
     "tts": {
@@ -49,6 +51,8 @@ DEFAULTS: dict[str, Any] = {
         "model": "haiku",
         "home_dir": "",  # defaults to <data_dir>/home
         "follow_up_minutes": 5,
+        # Keep Claude Code running between questions so answers start sooner (uses ~200 MB of RAM).
+        "keep_warm": True,
         "timeout_seconds": 120,
         "allow_shell": False,
     },
