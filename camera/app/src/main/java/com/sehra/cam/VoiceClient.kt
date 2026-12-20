@@ -46,6 +46,9 @@ class VoiceClient(private val svc: CameraService) {
     @Volatile private var running = false
     @Volatile private var connected = false
     @Volatile private var expectingWav = false
+    /** Muted from the dashboard or by voice: the microphone is fully closed, nothing is sent. */
+    @Volatile var muted = false
+        private set
     private var backoffMs = 2000L
     private var player: MediaPlayer? = null
     @Volatile var state = "Off"
@@ -110,6 +113,8 @@ class VoiceClient(private val svc: CameraService) {
                 svc.log("Voice: connected to the NAS")
                 ws.send(JSONObject().put("type", "hello").put("device", svc.settings.str("cameraName"))
                     .put("app", "sehracam").put("version", BuildConfigHelper.versionName(svc)).toString())
+                // The NAS says {"type":"mute","on":true} right after connecting if it is still muted.
+                muted = false
                 startMic(ws)
             }
 
@@ -119,6 +124,7 @@ class VoiceClient(private val svc: CameraService) {
                     "wake" -> { tone(ToneGenerator.TONE_PROP_BEEP, 150); state = "Listening to you…"; orb("listening") }
                     "thinking" -> { state = "Thinking…"; orb("thinking") }
                     "idle" -> if (player == null) orb("idle")
+                    "mute" -> main.post { setMuted(ws, o.optBoolean("on")) }
                     "reply" -> { lastReply = o.optString("text"); expectingWav = true }
                     "error" -> { tone(ToneGenerator.TONE_PROP_NACK, 300); state = "Error: ${o.optString("text")}"; orb("idle") }
                 }
@@ -214,6 +220,20 @@ class VoiceClient(private val svc: CameraService) {
         player = null
         orb("idle")
         state = if (connected) "Connected, listening" else state
+    }
+
+    private fun setMuted(ws: WebSocket, on: Boolean) {
+        if (on == muted) return
+        muted = on
+        if (on) {
+            micThread?.interrupt()
+            micThread = null
+            orb("idle")
+            state = "Muted, microphone off"
+        } else if (connected) {
+            startMic(ws)
+            state = "Connected, listening"
+        }
     }
 
     private fun orb(phase: String) = OrbActivity.update(svc, svc.settings, phase)

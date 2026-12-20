@@ -731,6 +731,7 @@ class CameraService : LifecycleService() {
             put("voiceEnabled", settings.bool("voiceEnabled"))
             put("voiceConnected", voice.isConnected)
             put("voiceState", voice.state)
+            put("voiceMuted", voice.muted)
             put("webhookResult", notifier.lastResult)
             put("phoneFiles", files.size)
             put("phoneBytes", files.sumOf { it.length() })
