@@ -202,6 +202,8 @@ class Sehra:
             while True:
                 try:
                     event, data = await asyncio.wait_for(q.get(), timeout=15)
+                    if event == "bye":
+                        break
                     await resp.write(f"event: {event}\ndata: {json.dumps(data)}\n\n".encode())
                 except asyncio.TimeoutError:
                     await resp.write(b": keep-alive\n\n")
@@ -568,6 +570,15 @@ class Sehra:
             app["reminders"].cancel()
             self.brain.close_all()
 
+        async def close_connections(app):
+            # Without this a restart waits up to 90 s for open phone sockets and dashboard streams.
+            self.brain.close_all()
+            for q in list(self.listeners):
+                q.put_nowait(("bye", {}))
+            for c in list(self.clients.values()):
+                await c.ws.close(code=1001, message=b"restarting")
+
+        app.on_shutdown.append(close_connections)
         app.on_startup.append(start_bg)
         app.on_cleanup.append(stop_bg)
         return app
@@ -592,7 +603,8 @@ def main() -> None:
     if not cfg["server"]["token"]:
         log.warning("No token set in config.toml: anyone on your network can use Sehra")
     sehra = Sehra(cfg)
-    web.run_app(sehra.app(), host=cfg["server"]["host"], port=int(cfg["server"]["port"]), print=None)
+    web.run_app(sehra.app(), host=cfg["server"]["host"], port=int(cfg["server"]["port"]), print=None,
+                shutdown_timeout=5)
 
 
 if __name__ == "__main__":
