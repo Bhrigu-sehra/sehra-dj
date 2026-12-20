@@ -20,7 +20,7 @@ class Transcriber:
         # CTranslate2 models are not happy being used from several threads at once.
         self.lock = threading.Lock()
 
-    def transcribe(self, pcm16: bytes, beam_size: int = 1) -> str:
+    def transcribe(self, pcm16: bytes, beam_size: int = 1, strict: bool = False) -> str:
         """pcm16: raw 16 kHz mono signed 16-bit little-endian audio."""
         audio = np.frombuffer(pcm16, dtype=np.int16).astype(np.float32) / 32768.0
         if audio.size < 1600:  # under 0.1 s
@@ -32,8 +32,14 @@ class Transcriber:
                 beam_size=beam_size,
                 vad_filter=False,
                 condition_on_previous_text=False,
-                initial_prompt=self.initial_prompt,
+                initial_prompt=None if strict else self.initial_prompt,
                 without_timestamps=True,
             )
-            text = " ".join(s.text.strip() for s in segments).strip()
+            parts = []
+            for seg in segments:
+                # In strict mode (wake word checks) drop what Whisper itself thinks is noise or a guess.
+                if strict and (seg.no_speech_prob > 0.5 or seg.avg_logprob < -1.0):
+                    continue
+                parts.append(seg.text.strip())
+            text = " ".join(parts).strip()
         return text

@@ -206,7 +206,7 @@ class VoiceSession:
 
     async def _check_wake(self, window: bytes) -> None:
         try:
-            text = await self.loop.run_in_executor(None, self.wake_stt.transcribe, window)
+            text = await self.loop.run_in_executor(None, lambda: self.wake_stt.transcribe(window, 1, True))
         except Exception:
             log.exception("wake check failed")
             text = ""
@@ -215,7 +215,7 @@ class VoiceSession:
         if self.state != "idle":
             return
         if text:
-            log.debug("[%s] heard: %s", self.name, text)
+            log.info("[%s] (wake check) heard: %r", self.name, text)
         if find_wake(text, self.words) is not None:
             log.info("[%s] wake word in: %r", self.name, text)
             # Keep the audio: "Hey Sehra, lights on" in one breath is common.

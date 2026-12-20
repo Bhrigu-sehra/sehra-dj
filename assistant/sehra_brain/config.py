@@ -23,7 +23,8 @@ DEFAULTS: dict[str, Any] = {
         # "whisper": a small Whisper model listens for the name in anything that sounds like speech.
         # "openwakeword": a trained wake word model (much lighter on CPU, needs a model file).
         "engine": "whisper",
-        "words": ["sehra", "sehraa", "sehera", "sera", "sara", "sarah", "sahra", "zehra", "sahara", "seira"],
+        # Spellings Whisper uses for "Sehra". Common words like "sara" or "sarah" cause false wakes.
+        "words": ["sehra", "sehraa", "sehera", "sehrah", "zehra", "sahra"],
         "whisper_model": "tiny",
         "openwakeword_model": "",
         "openwakeword_threshold": 0.5,
