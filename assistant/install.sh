@@ -19,6 +19,8 @@ echo "== 3/6 Claude Code"
 export PATH="$HOME/.local/bin:$PATH"
 if ! command -v claude >/dev/null; then
   curl -fsSL https://claude.ai/install.sh | bash
+else
+  claude update || true   # Sehra needs v2.1.221 or later so its tools load before Claude answers
 fi
 claude --version || true
 

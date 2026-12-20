@@ -107,9 +107,13 @@ class Brain:
         if resume:
             cmd += ["--resume", resume]
         started = time.time()
+        # Wait for Sehra's tools to connect before the first turn. Without this, older Claude Code
+        # versions start answering before the tools are ready and Claude has nothing to call.
+        env = {**os.environ, "MCP_CONNECTION_NONBLOCKING": "0", "MCP_CONNECT_TIMEOUT_MS": "20000"}
         proc = await asyncio.create_subprocess_exec(
             *cmd,
             cwd=str(self.home),
+            env=env,
             stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
