@@ -53,6 +53,8 @@ DEFAULTS: dict[str, Any] = {
         "follow_up_minutes": 5,
         # Keep Claude Code running between questions so answers start sooner (uses ~200 MB of RAM).
         "keep_warm": True,
+        # Let Claude search the web for questions like "who is ..." (read only).
+        "allow_web": True,
         "timeout_seconds": 120,
         "allow_shell": False,
     },

@@ -102,6 +102,22 @@ def _strip_once(text: str, words: set[str]) -> str:
     return ""
 
 
+def strip_leading(text: str, words: set[str]) -> str:
+    """For a dedicated wake word model: drop only a leading "Hey Jarvis" / "Jarvis," if Whisper caught it.
+    Names elsewhere in the sentence ("find Sehra on LinkedIn") are left alone."""
+    raw = text.split()
+    i = 0
+    while i < len(raw) and i < 4:
+        toks = normalise(raw[i])
+        if toks and all(t in GREETINGS or t in words for t in toks):
+            i += 1
+        else:
+            break
+    if i and not any(t in words for w in raw[:i] for t in normalise(w)):
+        return text.strip()  # only a greeting like "Hey", keep it as said
+    return " ".join(raw[i:]).strip(" ,.!?") if i else text.strip()
+
+
 class VoiceSession:
     def __init__(
         self,
@@ -305,10 +321,14 @@ class VoiceSession:
         text = await self.loop.run_in_executor(None, self.command_stt.transcribe, audio, self.beam_size)
         log.info("[%s] speech to text took %.1fs for %.1fs of audio", self.name, time.time() - t,
                  len(audio) / BYTES_PER_SEC)
-        command = strip_wake(text, self.words)
+        if self.engine == "whisper":
+            command = strip_wake(text, self.words)
+        else:
+            command = strip_leading(text, self.words)
         log.info("[%s] heard %r -> command %r", self.name, text, command)
         if not command or len(normalise(command)) == 0:
-            if find_wake(text, self.words) is not None and not self.push_to_talk:
+            only_name = find_wake(text, self.words) is not None if self.engine == "whisper" else bool(text.strip())
+            if only_name and not self.push_to_talk:
                 # Only the name was said: listen once more for the actual command.
                 self.state = "idle"
                 await self.start_listening(keep_audio=False)

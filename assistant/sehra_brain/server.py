@@ -228,6 +228,7 @@ class Sehra:
         oww = None
         words = list(w["words"])
         if self.wake_engine == "openwakeword":
+            words = []  # "Sehra" is just a name now, not something to cut out of what you say
             from openwakeword.model import Model  # optional dependency
 
             oww = Model(wakeword_models=[self.oww_model], inference_framework="onnx")

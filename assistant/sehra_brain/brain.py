@@ -98,6 +98,7 @@ class Brain:
         self.follow_up = float(c["follow_up_minutes"]) * 60
         self.timeout = float(c["timeout_seconds"])
         self.allow_shell = bool(c["allow_shell"])
+        self.allow_web = bool(c.get("allow_web", True))
         self.home = cfg.home_dir
         self.conversations: dict[str, Conversation] = {}
         self.lock = asyncio.Lock()
@@ -141,15 +142,19 @@ class Brain:
 
     def _base_cmd(self) -> list[str]:
         allowed = ["mcp__sehra"]
+        builtin = []
         if self.allow_shell:
-            allowed.append("Bash")
+            builtin.append("Bash")
+        if self.allow_web:
+            builtin += ["WebSearch", "WebFetch"]
+        allowed += builtin
         return [
             self.command,
             "--model", self.model,
             "--mcp-config", str(self.mcp_config),
             "--strict-mcp-config",
-            # Built-in tools: none, or only the shell if you turned it on.
-            "--tools", "Bash" if self.allow_shell else "",
+            # Built-in tools: web search (read only) and the shell only if you turned it on.
+            "--tools", ",".join(builtin),
             "--allowedTools", *allowed,
         ]
 
