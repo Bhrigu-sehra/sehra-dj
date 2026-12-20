@@ -52,7 +52,7 @@ def _tuya() -> Tuya:
 def list_switches() -> str:
     """List the smart lights, switches and plugs Sehra can control (Aziot / Tuya)."""
     try:
-        return ", ".join(t.label for t in _tuya().targets()) or "No switches set up yet."
+        return ", ".join(t.describe() for t in _tuya().targets()) or "No switches set up yet."
     except Exception as e:
         return _err(e)
 

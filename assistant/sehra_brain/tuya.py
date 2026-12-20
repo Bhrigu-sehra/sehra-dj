@@ -16,7 +16,8 @@ import json
 import logging
 import os
 import re
-from dataclasses import dataclass
+import time
+from dataclasses import dataclass, field
 from pathlib import Path
 
 log = logging.getLogger("sehra.tuya")
@@ -27,6 +28,10 @@ class Target:
     label: str
     device: dict
     switch: int  # data point number, 1 for single switches
+    aka: list[str] = field(default_factory=list)  # other names that also mean this switch
+
+    def describe(self) -> str:
+        return f"{self.label} ({self.aka[0]})" if self.aka else self.label
 
 
 def _norm(s: str) -> str:
@@ -74,8 +79,74 @@ class Tuya:
                     pass
         return sorted(points) or [(1, "switch_1")]
 
+    # ---------- names you gave each switch in the Smart Life app ----------
+    def _names_file(self) -> Path:
+        return self.path.parent / "switch_names.json"
+
+    def gang_names(self, devs: list[dict], refresh: bool = False) -> dict[str, dict[str, str]]:
+        """{device id: {"1": "Fan", "2": "Light"}} from the Smart Life app, cached for a day.
+        Needs the Tuya cloud only to refresh; the cached names keep working after the trial ends."""
+        f = self._names_file()
+        cache: dict = {}
+        if f.exists():
+            try:
+                cache = json.loads(f.read_text())
+            except Exception:
+                cache = {}
+        multi = [d for d in devs if len(self._switch_points(d)) > 1]
+        stale = refresh or time.time() - float(cache.get("_fetched", 0)) > 86400
+        if multi and (stale or any(d["id"] not in cache.get("names", {}) for d in multi)):
+            cloud = None
+            try:
+                cloud = self._cloud()
+            except Exception as e:  # noqa: BLE001
+                log.warning("Tuya cloud unavailable for switch names: %s", e)
+            if cloud is not None:
+                names = dict(cache.get("names", {}))
+                for d in multi:
+                    got = self._fetch_names(cloud, d)
+                    if got:
+                        names[d["id"]] = got
+                cache = {"_fetched": time.time(), "names": names}
+                try:
+                    f.write_text(json.dumps(cache, indent=2))
+                except OSError:
+                    pass
+        return cache.get("names", {})
+
+    def _fetch_names(self, cloud, d: dict) -> dict[str, str]:
+        codes = {code: str(dp) for dp, code in self._switch_points(d)}
+        try:
+            r = cloud.cloudrequest(f"/v1.0/devices/{d['id']}/multiple-names")
+        except Exception as e:  # noqa: BLE001
+            log.warning("couldn't fetch switch names for %s: %s", d.get("name"), e)
+            return {}
+        res = r.get("result") if isinstance(r, dict) else None
+        out: dict[str, str] = {}
+        items = res if isinstance(res, list) else (
+            [{"identifier": k, "name": v} for k, v in res.items()] if isinstance(res, dict) else [])
+        for it in items:
+            if not isinstance(it, dict):
+                continue
+            ident = str(it.get("identifier") or it.get("code") or it.get("dp_code") or "")
+            name = str(it.get("name") or it.get("value") or "").strip()
+            dp = codes.get(ident) or (ident if ident.isdigit() else None)
+            if not dp:
+                m = re.search(r"(\d+)$", ident)
+                dp = m.group(1) if m else None
+            if dp and name:
+                out[dp] = name
+        if not out:
+            log.info("no switch names for %s (cloud said: %s)", d.get("name"), str(r)[:200])
+        return out
+
     def targets(self) -> list[Target]:
         devs = self.devices()
+        try:
+            gangs = self.gang_names(devs)
+        except Exception as e:  # noqa: BLE001
+            log.warning("switch names unavailable: %s", e)
+            gangs = {}
         by_name = {_norm(d.get("name", "")): d for d in devs}
         out: list[Target] = []
         for alias, ref in self.aliases.items():
@@ -88,14 +159,22 @@ class Tuya:
             if len(points) == 1:
                 out.append(Target(d.get("name", d["id"]), d, points[0][0]))
             else:
+                dev_name = d.get("name", d["id"])
                 for dp, _code in points:
-                    out.append(Target(f"{d.get('name', d['id'])} switch {dp}", d, dp))
+                    gang = gangs.get(d["id"], {}).get(str(dp))
+                    if gang:
+                        out.append(Target(gang, d, dp, [f"{dev_name} switch {dp}", f"{dev_name} {gang}"]))
+                    else:
+                        out.append(Target(f"{dev_name} switch {dp}", d, dp))
         return out
 
     def find(self, name: str) -> Target:
         targets = self.targets()
         want = _norm(name)
         labels = {_norm(t.label): t for t in targets}
+        for t in targets:
+            for a in t.aka:
+                labels.setdefault(_norm(a), t)
         if want in labels:
             return labels[want]
         for key, t in labels.items():  # "bedroom" matches "bedroom light"
@@ -104,7 +183,7 @@ class Tuya:
         close = difflib.get_close_matches(want, list(labels), n=1, cutoff=0.5)
         if close:
             return labels[close[0]]
-        raise RuntimeError(f"I don't know a switch called '{name}'. Known: {', '.join(t.label for t in targets)}")
+        raise RuntimeError(f"I don't know a switch called '{name}'. Known: {', '.join(t.describe() for t in targets)}")
 
     # ---------- control ----------
     def _device(self, d: dict):
@@ -163,3 +242,17 @@ class Tuya:
         if isinstance(data, dict) and "dps" in data:
             return bool(data["dps"].get(str(t.switch)))
         return None
+
+
+if __name__ == "__main__":  # python -m sehra_brain.tuya  -> list switches, fetching names from Smart Life
+    import sys
+
+    from .config import load
+
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    cfg = load()
+    t = Tuya(cfg["tuya"]["devices_file"], cfg["tuya"].get("aliases") or {})
+    if "--refresh" in sys.argv:
+        t.gang_names(t.devices(), refresh=True)
+    for tg in t.targets():
+        print(tg.describe())
