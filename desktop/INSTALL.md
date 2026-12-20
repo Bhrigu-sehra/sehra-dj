@@ -1,4 +1,4 @@
-# Installing Sehra DJ on Windows and Mac
+# Installing Sehra DJ on Windows, Mac and Android
 
 Every time something changes in the desktop app, GitHub builds a fresh Windows installer and Mac app. You'll find them on the [releases page](https://github.com/bhrigu-sehra/sehra-dj/releases) under the newest **Sehra DJ for Windows and Mac** release (the tags start with `desktop-v`). The iPhone releases sit on the same page, so just look for the desktop ones.
 
@@ -34,6 +34,18 @@ xattr -dr com.apple.quarantine "/Applications/Sehra DJ.app"
 ```
 
 To update, download the newer `.dmg` and drag the app into Applications again, replacing the old one. You may need to do the **Open Anyway** step once more after an update.
+
+## Android
+
+1. On the phone, open the [releases page](https://github.com/bhrigu-sehra/sehra-dj/releases) and find the newest **Sehra DJ for Android** release (tags start with `android-v`). Tap `SehraDJ-...-Android.apk` to download it.
+2. Open the downloaded file. Android will say your browser isn't allowed to install apps. Tap **Settings**, turn on **Allow from this source**, then go back and tap **Install**.
+3. If Play Protect warns about an unknown app, tap **More details**, then **Install anyway**. It's only warning because the app isn't from the Play Store.
+4. Open Sehra DJ and allow notifications when it asks. That's what shows the music controls on the lock screen.
+5. Sign in with the server address and the Jellyfin username and password you were given. Away from home, Tailscale needs to be on.
+
+To update, download the newer `.apk` and install it over the old one. Your sign-in and queue are kept.
+
+Music keeps playing with the screen off. If it stops after a while on some phones (Samsung, Xiaomi, OnePlus are the usual ones), go to **Settings**, **Apps**, **Sehra DJ**, **Battery** and choose **Unrestricted**.
 
 ## Using it
 
