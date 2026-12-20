@@ -6,6 +6,7 @@
   "permissions": [
     "core:default",
     "sehra-audio:default",
+    "websocket:default",
     {
       "identifier": "http:default",
       "allow": [

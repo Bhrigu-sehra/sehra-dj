@@ -432,6 +432,9 @@ export class Player {
     }
   }
 
+  /** Tell Jellyfin the current state right away (after a remote command), not at the next 10 s tick. */
+  reportNow() { this.reportProgress(!this.state.isPlaying); }
+
   private reportProgress(paused: boolean) {
     const t = this.current;
     if (t) this.client?.reportProgress(t.id, Math.round(this.position() * 1e7), paused);

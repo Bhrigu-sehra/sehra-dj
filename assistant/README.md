@@ -147,6 +147,7 @@ All in `~/.config/sehra/config.toml`. Restart after changes: `systemctl --user r
 | `[wake] openwakeword_patience` | 2 by default: frames in a row (80 ms each) above the threshold before it wakes. Raise to 3 if music wakes it |
 | `[wake] openwakeword_threshold` | 0.5 by default. Raise to 0.6 or 0.7 if it wakes by mistake, lower if it misses you |
 | `[wake] words` | With the whisper engine: spellings that count as "Sehra" |
+| `[jellyfin] api_key` | Music by voice on Sehra DJ (Mac, Windows). Create it in Jellyfin: Dashboard > API Keys. `pause_on_wake` pauses the music while you talk |
 | `[claude] allow_web` | `true` (default) lets Claude search the web for general questions |
 | `[claude] keep_warm` | `true` (default) keeps Claude Code running between questions so answers start sooner |
 | `[stt] beam_size` | 1 (default, fastest). Higher can be a little more accurate but slower |

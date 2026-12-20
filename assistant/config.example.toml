@@ -54,3 +54,9 @@ devices_file = "~/.local/share/sehra/tuya/devices.json"
 # Sehra Cam on the phone. The key is in the camera dashboard under Settings > WhatsApp and automations.
 url = "http://192.168.29.XXX:8080"
 api_key = ""
+
+[jellyfin]
+# Music by voice on Sehra DJ (Mac and Windows). Create the key in Jellyfin: Dashboard > API Keys > +.
+url = "http://127.0.0.1:8097"
+api_key = ""
+# pause_on_wake = true   # pause the music while you talk to Sehra

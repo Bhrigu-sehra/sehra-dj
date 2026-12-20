@@ -75,6 +75,13 @@ DEFAULTS: dict[str, Any] = {
         "url": "",
         "api_key": "",
     },
+    "jellyfin": {
+        # Runs on the same NAS. The key: Jellyfin Dashboard > API Keys > +.
+        "url": "http://127.0.0.1:8097",
+        "api_key": "",
+        # Pause Sehra DJ while you talk to Sehra, then carry on.
+        "pause_on_wake": True,
+    },
 }
 
 

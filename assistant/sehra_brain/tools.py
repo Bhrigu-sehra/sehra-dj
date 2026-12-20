@@ -20,6 +20,7 @@ except ImportError:  # mcp 1.x
 
 from . import config
 from .camera import Camera
+from .music import Music
 from .tuya import Tuya
 
 cfg = config.load()
@@ -147,6 +148,48 @@ def restart_app(name: str) -> str:
     if out.returncode != 0:
         return _err(RuntimeError(out.stderr.strip()[:200]))
     return f"Restarted {match}."
+
+
+# ---------------- music (Sehra DJ on the Mac or PC, through Jellyfin) ----------------
+def _music() -> Music:
+    j = cfg["jellyfin"]
+    return Music(j["url"], j["api_key"])
+
+
+@mcp.tool()
+def music_play(query: str, device: str | None = None, shuffle: bool | None = None) -> str:
+    """Play music from the home Jellyfin library on Sehra DJ (open on the Mac or the Windows PC).
+
+    query: an artist, song, album or playlist, as said ("arijit singh", "tum hi ho", "punjabi hits").
+    device: "Mac" or "Windows PC" if they said where; leave empty to use the one playing or used last.
+    shuffle: true to shuffle. Artists are shuffled anyway.
+    """
+    try:
+        return _music().play(query, device, shuffle)
+    except Exception as e:
+        return _err(e)
+
+
+@mcp.tool()
+def music_control(action: str, device: str | None = None, value: int | None = None) -> str:
+    """Control the music playing on Sehra DJ.
+
+    action: pause, resume, next, previous, stop, volume_up, volume_down, mute, unmute, or set_volume
+    (with value 0 to 100). device: "Mac" or "Windows PC" if they said; otherwise the one playing.
+    """
+    try:
+        return _music().control(action, device, value)
+    except Exception as e:
+        return _err(e)
+
+
+@mcp.tool()
+def now_playing() -> str:
+    """What's playing on each open Sehra DJ (song, artist, paused or not, volume)."""
+    try:
+        return _music().now_playing()
+    except Exception as e:
+        return _err(e)
 
 
 # ---------------- camera ----------------

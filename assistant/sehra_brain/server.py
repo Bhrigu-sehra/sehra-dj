@@ -29,6 +29,7 @@ from aiohttp import WSMsgType, web
 
 from . import config as config_mod
 from .brain import Brain
+from .music import Music
 from .listener import VoiceSession
 from .stt import Transcriber
 from .tts import Speaker, wav_seconds
@@ -109,6 +110,11 @@ class Sehra:
         self.speaker = Speaker(t["voice"], cfg.path_of("tts", "voices_dir"), float(t["speed"]),
                                int(t["speaker"]) if int(t.get("speaker", -1)) >= 0 else None)
         self.brain = Brain(cfg)
+        j = cfg["jellyfin"]
+        self.music = Music(j["url"], j["api_key"], timeout=2.0)
+        self.pause_on_wake = bool(j.get("pause_on_wake", True)) and self.music.ready
+        self.ducked: dict[str, dict[str, str]] = {}   # device -> {session id: song id} we paused
+        self.last_command: dict[str, str] = {}
         self.history: collections.deque[dict] = collections.deque(maxlen=200)
         self.history_seq = 0
         self.listeners: set[asyncio.Queue] = set()
@@ -179,6 +185,47 @@ class Sehra:
 
     def phase_changed(self, device: str, phase: str) -> None:
         self.broadcast("state", {"device": device, "phase": phase, "state": self.phase()})
+        if self.pause_on_wake:
+            if phase == "listening" and device not in self.ducked:
+                self.ducked[device] = {}
+                asyncio.create_task(self._duck(device))
+            elif phase == "idle" and device in self.ducked:
+                asyncio.create_task(self._unduck(device))
+
+    # ---------- music pauses while you talk to Sehra ----------
+    async def _duck(self, device: str) -> None:
+        loop = asyncio.get_running_loop()
+        try:
+            players = await loop.run_in_executor(None, self.music.players)
+            playing = {s["Id"]: (s.get("NowPlayingItem") or {}).get("Id", "") for s in players
+                       if s.get("NowPlayingItem") and not (s.get("PlayState") or {}).get("IsPaused")}
+            if playing:
+                await loop.run_in_executor(None, self.music.resume_or_pause, list(playing), "Pause")
+                log.info("paused music on %d player(s) while listening", len(playing))
+            if device in self.ducked:
+                self.ducked[device] = playing
+        except Exception as e:  # noqa: BLE001
+            log.debug("couldn't pause music: %s", e)
+
+    async def _unduck(self, device: str) -> None:
+        await asyncio.sleep(0.5)
+        paused = self.ducked.pop(device, None) or {}
+        said = self.last_command.pop(device, "").lower()
+        # You asked about the music itself ("pause", "next song", "play arijit"): leave it as it is now.
+        if not paused or re.search(r"\b(music|song|songs|gaana|gana|play|pause|stop|next|skip|previous|volume|"
+                                   r"louder|quieter|mute|unmute|resume|playlist|album)\b", said):
+            return
+        loop = asyncio.get_running_loop()
+        try:
+            players = {s["Id"]: s for s in await loop.run_in_executor(None, self.music.players)}
+            still = [sid for sid, song in paused.items() if sid in players
+                     and (players[sid].get("PlayState") or {}).get("IsPaused")
+                     and (players[sid].get("NowPlayingItem") or {}).get("Id", "") == song]
+            if still:
+                await loop.run_in_executor(None, self.music.resume_or_pause, still, "Unpause")
+                log.info("resumed music on %d player(s)", len(still))
+        except Exception as e:  # noqa: BLE001
+            log.debug("couldn't resume music: %s", e)
 
     async def api_events(self, request: web.Request) -> web.StreamResponse:
         """GET /api/events?token=..  A live stream: `state` the moment Sehra wakes, thinks, speaks or
@@ -248,6 +295,7 @@ class Sehra:
     async def handle_command(self, session: VoiceSession, text: str) -> None:
         client = self.clients.get(session.name)
         self.log_event("heard", text, session.name)
+        self.last_command[session.name] = text
         if _MUTE_Q.match(re.sub(r"[^a-z ]", "", text.lower()).strip()):
             await self.set_muted(True, f"voice, {session.name}")
             quick = "Okay, I've stopped listening. Unmute me from the dashboard."

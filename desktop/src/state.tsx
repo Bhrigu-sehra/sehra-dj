@@ -1,3 +1,4 @@
+import { startRemote, stopRemote } from "./api/remote";
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore, ReactNode } from "react";
 import { BaseItem, JellyfinClient } from "./api/jellyfin";
 import { player, PlayerState } from "./player/player";
@@ -128,6 +129,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [client]);
 
   useEffect(() => { player.client = client; }, [client]);
+  // Let Jellyfin, and the Sehra voice assistant through it, play, pause and skip on this app.
+  useEffect(() => {
+    if (!client) return;
+    client.volumeLevel = Math.round(player.getState().volume * 100);
+    startRemote(client);
+    return () => stopRemote();
+  }, [client]);
   useEffect(() => { applyTheme(theme); localStorage.setItem("sehra.theme", theme); }, [theme]);
 
   const signedIn = useCallback((c: JellyfinClient, name?: string) => {

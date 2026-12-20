@@ -285,15 +285,36 @@ export class JellyfinClient {
     });
   }
 
+  // Remote control: lets Jellyfin (and Sehra, through Jellyfin) send this app play/pause/next/volume commands.
+
+  /** 0 to 100, sent with every playback report so remote controllers see the current volume. */
+  volumeLevel = 80;
+  isMuted = false;
+
+  postCapabilities() {
+    return this.report("Sessions/Capabilities/Full", {
+      PlayableMediaTypes: ["Audio"],
+      SupportedCommands: ["VolumeUp", "VolumeDown", "Mute", "Unmute", "ToggleMute", "SetVolume", "DisplayMessage"],
+      SupportsMediaControl: true,
+      SupportsPersistentIdentifier: true,
+    });
+  }
+
+  socketURL() {
+    const u = new URL(this.url("socket", { api_key: this.token ?? "", deviceId: this.deviceId }));
+    u.protocol = u.protocol === "https:" ? "wss:" : "ws:";
+    return u.toString();
+  }
+
   // Playback reporting (so Jellyfin's play counts, "recently played" and top artists stay right)
 
   private async report(path: string, body: unknown) { try { await this.request(path, "POST", {}, body); } catch { /* ignore */ } }
 
   reportStart(id: string, ticks: number, paused: boolean) {
-    return this.report("Sessions/Playing", { ItemId: id, PositionTicks: ticks, IsPaused: paused, CanSeek: true, PlayMethod: "DirectStream" });
+    return this.report("Sessions/Playing", { ItemId: id, PositionTicks: ticks, IsPaused: paused, CanSeek: true, PlayMethod: "DirectStream", VolumeLevel: this.volumeLevel, IsMuted: this.isMuted });
   }
   reportProgress(id: string, ticks: number, paused: boolean) {
-    return this.report("Sessions/Playing/Progress", { ItemId: id, PositionTicks: ticks, IsPaused: paused, CanSeek: true, PlayMethod: "DirectStream", EventName: "timeupdate" });
+    return this.report("Sessions/Playing/Progress", { ItemId: id, PositionTicks: ticks, IsPaused: paused, CanSeek: true, PlayMethod: "DirectStream", EventName: "timeupdate", VolumeLevel: this.volumeLevel, IsMuted: this.isMuted });
   }
   reportStopped(id: string, ticks: number) {
     return this.report("Sessions/Playing/Stopped", { ItemId: id, PositionTicks: ticks });
