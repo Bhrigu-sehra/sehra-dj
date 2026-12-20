@@ -172,6 +172,10 @@ Every call needs the token, as an `X-Token` header or `?token=` in the URL. Port
 
 - Phone to server: binary frames of raw 16 kHz mono 16-bit little-endian PCM, 80 ms each
   (2560 bytes); text `{"type":"hello"}` once, `{"type":"played"}` after each reply finishes.
+- Mute: `GET /api/mute` gives `{muted}`, `POST /api/mute {"on": true|false}` mutes or unmutes. While
+  muted the NAS throws the phone's audio away unheard, tells phones `{"type":"mute","on":bool}`, and
+  sends a `mute` `{muted}` event on `/api/events`. Saying "Hey Jarvis, stop listening" also mutes.
+  It stays muted across restarts. Reminders and announcements still play.
 - Dashboard live events: `GET /api/events?token=..` (Server-Sent Events, use `EventSource`). Sends
   `hello` `{state, devices, last_id}` on connect, then `state` `{device, phase, state}` the moment Sehra
   starts listening, thinking, speaking or goes idle, and `item` for each new conversation line (same

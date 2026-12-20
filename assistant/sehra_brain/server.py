@@ -71,6 +71,9 @@ _TIME_Q = re.compile(r"^(what('s| is)? (the )?time( is it)?( now)?|what time is 
 _DATE_Q = re.compile(r"^(what('s| is)? (the |today's )?date( today)?|what day is (it )?(today)?|aaj (kya|kaun sa) (din|date|tarikh) hai)$")
 
 
+_MUTE_Q = re.compile(r"^(please )?(stop listening|mute( yourself| the mic| microphone)?|go to sleep|dont listen|do not listen)( please| now)?$")
+
+
 def quick_answer(text: str) -> str | None:
     """Answer the time and date questions right away, without a trip to Claude."""
     q = re.sub(r"[^a-z' ]", "", text.lower()).strip()
@@ -108,6 +111,8 @@ class Sehra:
         self.history: collections.deque[dict] = collections.deque(maxlen=200)
         self.history_seq = 0
         self.listeners: set[asyncio.Queue] = set()
+        self.mute_file = cfg.data_dir / "muted"
+        self.muted = self.mute_file.exists()  # survives restarts
         self.reminders_file = cfg.data_dir / "reminders.json"
         self.reminders: list[dict] = self._load_reminders()
         self.next_reminder_id = max([r["id"] for r in self.reminders], default=0) + 1
@@ -189,7 +194,8 @@ class Sehra:
         q: asyncio.Queue = asyncio.Queue(maxsize=100)
         self.listeners.add(q)
         try:
-            hello = {"state": self.phase(), "devices": {n: c.phase for n, c in self.clients.items()},
+            hello = {"state": self.phase(), "muted": self.muted,
+                     "devices": {n: c.phase for n, c in self.clients.items()},
                      "last_id": self.history_seq}
             await resp.write(f"event: hello\ndata: {json.dumps(hello)}\n\n".encode())
             while True:
@@ -239,7 +245,11 @@ class Sehra:
     async def handle_command(self, session: VoiceSession, text: str) -> None:
         client = self.clients.get(session.name)
         self.log_event("heard", text, session.name)
-        quick = quick_answer(text)
+        if _MUTE_Q.match(re.sub(r"[^a-z ]", "", text.lower()).strip()):
+            await self.set_muted(True, f"voice, {session.name}")
+            quick = "Okay, I've stopped listening. Unmute me from the dashboard."
+        else:
+            quick = quick_answer(text)
         if quick:
             log.info("answered locally, no Claude needed")
             self.log_event("reply", quick, session.name)
@@ -346,11 +356,14 @@ class Sehra:
         if old and not old.ws.closed:
             await old.ws.close()
         log.info("%s connected from %s", name, request.remote)
+        if self.muted:
+            await client.send_json({"type": "mute", "on": True})
         pinger = asyncio.create_task(self._ping(client))
         try:
             async for msg in ws:
                 if msg.type == WSMsgType.BINARY:
-                    await session.feed(msg.data)
+                    if not self.muted:  # muted: the audio is thrown away unheard
+                        await session.feed(msg.data)
                 elif msg.type == WSMsgType.TEXT:
                     try:
                         data = json.loads(msg.data)
@@ -427,7 +440,34 @@ class Sehra:
             "wake_engine": self.wake_engine,
             "model": self.cfg["claude"]["model"],
             "reminders": len(self.reminders),
+            "muted": self.muted,
         })
+
+    async def set_muted(self, on: bool, by: str) -> None:
+        on = bool(on)
+        if on == self.muted:
+            return
+        self.muted = on
+        if on:
+            self.mute_file.write_text(time.strftime("%Y-%m-%d %H:%M:%S") + f" by {by}\n")
+        else:
+            self.mute_file.unlink(missing_ok=True)
+        log.info("microphone %s (%s)", "muted" if on else "unmuted", by)
+        for c in list(self.clients.values()):
+            if on and c.session.state == "listening":
+                c.session.state = "idle"
+                c.session._reset()
+                c.set_phase("idle")
+            # The phone app can use this to stop sending audio at all and show a muted icon.
+            await c.send_json({"type": "mute", "on": on})
+        self.broadcast("mute", {"muted": on})
+
+    async def api_mute(self, request: web.Request) -> web.Response:
+        """GET: {"muted": bool}. POST {"on": true|false}: mute or unmute the microphone."""
+        if request.method == "POST":
+            body = await request.json() if request.can_read_body else {}
+            await self.set_muted(bool(body.get("on", True)), "dashboard")
+        return web.json_response({"muted": self.muted})
 
     async def api_history(self, request: web.Request) -> web.Response:
         """Conversation log, oldest first. ?after=<id> returns only newer entries; without it, the last 50."""
@@ -440,6 +480,7 @@ class Sehra:
         return web.json_response({
             "state": self.phase(),
             "items": items,
+            "muted": self.muted,
             "last_id": self.history_seq,
             "devices": {n: c.phase for n, c in self.clients.items()},
         })
@@ -510,6 +551,8 @@ class Sehra:
         app.router.add_get("/api/health", self.api_health)
         app.router.add_post("/api/forget", self.api_forget_conversation)
         app.router.add_get("/api/events", self.api_events)
+        app.router.add_route("GET", "/api/mute", self.api_mute)
+        app.router.add_route("POST", "/api/mute", self.api_mute)
         app.router.add_get("/api/history", self.api_history)
         app.router.add_post("/api/reminders", self.api_reminder_add)
         app.router.add_post("/api/reminders/list", self.api_reminder_list)
