@@ -59,6 +59,10 @@ def find_wake(text: str, words: set[str], within: int = 5) -> int | None:
     something that sounds like Sehra ("Hey Sarah"), or both glued together ("Isera", "Heysara").
     """
     toks = normalise(text)
+    # "Hey Sehra" said on its own often comes out as "He said." Only accept that when it's the whole
+    # phrase (you paused after it), since "he said ..." is common in normal talk.
+    if toks in (["he", "said"], ["hey", "said"], ["hi", "said"], ["he", "sad"], ["hey", "sir"], ["hey", "sarah"]):
+        return len(toks)
     for i, t in enumerate(toks[:within]):
         if t in words:
             return i + 1
