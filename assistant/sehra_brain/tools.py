@@ -153,7 +153,7 @@ def restart_app(name: str) -> str:
 # ---------------- music (Sehra DJ on the Mac or PC, through Jellyfin) ----------------
 def _music() -> Music:
     j = cfg["jellyfin"]
-    return Music(j["url"], j["api_key"])
+    return Music(j["url"], j["api_key"], user=j.get("user", ""))
 
 
 @mcp.tool()
@@ -161,11 +161,37 @@ def music_play(query: str, device: str | None = None, shuffle: bool | None = Non
     """Play music from the home Jellyfin library on Sehra DJ (open on the Mac or the Windows PC).
 
     query: an artist, song, album or playlist, as said ("arijit singh", "tum hi ho", "punjabi hits").
+      For a song by someone, use "<song> by <artist>". Spelling can be rough: names are matched by sound.
+      If it isn't found, the reply lists the closest names; offer those instead of giving up.
     device: "Mac" or "Windows PC" if they said where; leave empty to use the one playing or used last.
     shuffle: true to shuffle. Artists are shuffled anyway.
     """
     try:
         return _music().play(query, device, shuffle)
+    except Exception as e:
+        return _err(e)
+
+
+@mcp.tool()
+def music_play_list(kind: str, artist: str | None = None, device: str | None = None,
+                    limit: int = 50, shuffle: bool = False) -> str:
+    """Play a list from the user's own listening history on Sehra DJ.
+
+    kind: most_played, recently_played, favourites, recently_added, random, never_played.
+    artist: limit it to one artist ("my most played Arijit songs"). device: "Mac" or "Windows PC" if said.
+    """
+    try:
+        return _music().play_list(kind, artist, device, limit, shuffle)
+    except Exception as e:
+        return _err(e)
+
+
+@mcp.tool()
+def music_top(kind: str = "most_played", artist: str | None = None, limit: int = 5) -> str:
+    """Say (not play) songs from the listening history: most_played (with play counts), recently_played,
+    favourites, recently_added. For "what are my top songs?" or "what did I listen to last?"."""
+    try:
+        return _music().top(kind, artist, limit)
     except Exception as e:
         return _err(e)
 

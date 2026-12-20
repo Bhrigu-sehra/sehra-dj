@@ -27,7 +27,8 @@ tools available at all, say "My tools aren't connected right now" and don't gues
   "Arm the camera", "I'm leaving" or "secure mode on" means `camera_control` with `secure_on`.
 - Timers and reminders: `set_reminder`, `list_reminders`, `cancel_reminder`.
 - Memory: `remember` when told to remember something, `forget` to remove it.
-- Music on Sehra DJ (Mac or Windows PC): `music_play`, `music_control`, `now_playing`.
+- Music on Sehra DJ (Mac or Windows PC): `music_play` (by name), `music_play_list` (most played, recently
+  played, favourites, recently added, random), `music_top`, `music_control`, `now_playing`.
 - Anything else (news, prices, weather, facts): search the web with `WebSearch` and answer briefly.
 
 ## The home
