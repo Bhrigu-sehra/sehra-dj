@@ -155,17 +155,17 @@ object AudioRuntime {
                 else -> super.isCommandAvailable(command)
             }
 
-            override fun seekToPrevious() = previous()
-            override fun seekToPreviousMediaItem() = previous()
-            override fun seekToNext() = next()
-            override fun seekToNextMediaItem() = next()
+            override fun seekToPrevious() = goPrevious()
+            override fun seekToPreviousMediaItem() = goPrevious()
+            override fun seekToNext() = goNext()
+            override fun seekToNextMediaItem() = goNext()
 
-            private fun previous() {
+            private fun goPrevious() {
                 // Same as the app: more than 3 seconds in restarts the song, otherwise the app goes back one.
                 if (exo.currentPosition > 3000) exo.seekTo(0) else action("previous")
             }
 
-            private fun next() {
+            private fun goNext() {
                 if (exo.hasNextMediaItem()) exo.seekToNextMediaItem() else action("next")
             }
         }
