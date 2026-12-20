@@ -75,7 +75,19 @@ def find_wake(text: str, words: set[str], within: int = 5) -> int | None:
 
 
 def strip_wake(text: str, words: set[str]) -> str:
-    """Drop everything up to and including the wake word ("Hey Sehra, lights on" -> "lights on")."""
+    """Drop everything up to and including the wake word ("Hey Sehra, lights on" -> "lights on").
+    Repeats, so "Hey Sehra. Hey Sehra." leaves nothing."""
+    for _ in range(4):
+        rest = _strip_once(text, words)
+        if rest == text.strip():
+            return rest
+        text = rest
+        if not text:
+            return ""
+    return text
+
+
+def _strip_once(text: str, words: set[str]) -> str:
     raw = text.split()
     idx = find_wake(" ".join(raw[:8]), words, within=6)
     if idx is None:
