@@ -125,7 +125,8 @@ class VoiceClient(private val svc: CameraService) {
                     "thinking" -> { state = "Thinking…"; orb("thinking") }
                     "idle" -> if (player == null) orb("idle")
                     "mute" -> main.post { setMuted(ws, o.optBoolean("on")) }
-                    "reply" -> { lastReply = o.optString("text"); expectingWav = true }
+                    "reply" -> { lastReply = o.optString("text"); expectingWav = true; OrbActivity.caption(o.optString("text"), false) }
+                    "heard" -> OrbActivity.caption(o.optString("text"), true)
                     "error" -> { tone(ToneGenerator.TONE_PROP_NACK, 300); state = "Error: ${o.optString("text")}"; orb("idle") }
                 }
             }
@@ -178,6 +179,7 @@ class VoiceClient(private val svc: CameraService) {
                     if (got < buf.size) continue
                     // Android can hand an app silence while the camera records sound; tell the user.
                     silentFrames = if (buf.all { it == 0.toByte() }) silentFrames + 1 else 0
+                    OrbActivity.micLevel = level(buf, 0, buf.size)
                     if (silentFrames == 125) state = "Microphone gives silence. Try turning off \"Record sound\" in Recording details."
                     ws.send(buf.toByteString())
                 }
@@ -197,6 +199,7 @@ class VoiceClient(private val svc: CameraService) {
             val f = File(svc.cacheDir, "voice-reply.wav")
             try {
                 f.writeBytes(wav)
+                OrbActivity.setReplyEnvelope(envelope(wav)) { player?.let { p -> try { p.currentPosition } catch (_: Exception) { -1 } } ?: -1 }
                 player?.release()
                 player = MediaPlayer().apply {
                     setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
@@ -234,6 +237,31 @@ class VoiceClient(private val svc: CameraService) {
             startMic(ws)
             state = "Connected, listening"
         }
+    }
+
+    /** Loudness of 16-bit PCM, 0 to 1, for the orb animation. */
+    private fun level(b: ByteArray, from: Int, to: Int): Float {
+        var sum = 0.0; var n = 0; var i = from
+        while (i + 1 < to) { val v = ((b[i + 1].toInt() shl 8) or (b[i].toInt() and 0xFF)).toShort().toDouble(); sum += v * v; n++; i += 2 }
+        if (n == 0) return 0f
+        return (Math.sqrt(sum / n) / 4000.0).coerceIn(0.0, 1.0).toFloat()
+    }
+
+    /** Loudness of a WAV reply every 50 ms, so the orb can move with Sehra's voice. */
+    private fun envelope(wav: ByteArray): FloatArray {
+        if (wav.size < 44) return FloatArray(0)
+        val rate = (wav[24].toInt() and 0xFF) or ((wav[25].toInt() and 0xFF) shl 8) or ((wav[26].toInt() and 0xFF) shl 16)
+        var off = 12
+        while (off + 8 <= wav.size) { // find the "data" chunk
+            val id = String(wav, off, 4, Charsets.US_ASCII)
+            val len = (wav[off + 4].toInt() and 0xFF) or ((wav[off + 5].toInt() and 0xFF) shl 8) or ((wav[off + 6].toInt() and 0xFF) shl 16) or ((wav[off + 7].toInt() and 0xFF) shl 24)
+            if (id == "data") { off += 8; break }
+            off += 8 + len
+        }
+        val step = (if (rate in 8000..96000) rate else 16000) / 20 * 2
+        val out = FloatArray(((wav.size - off) / step).coerceAtLeast(0))
+        for (k in out.indices) out[k] = level(wav, off + k * step, minOf(wav.size, off + (k + 1) * step))
+        return out
     }
 
     private fun orb(phase: String) = OrbActivity.update(svc, svc.settings, phase)

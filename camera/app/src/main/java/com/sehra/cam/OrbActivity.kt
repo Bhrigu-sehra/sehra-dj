@@ -1,6 +1,5 @@
 package com.sehra.cam
 
-import android.animation.ValueAnimator
 import android.app.Activity
 import android.app.admin.DevicePolicyManager
 import android.content.Context
@@ -10,7 +9,6 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RadialGradient
 import android.graphics.Shader
-import android.graphics.SweepGradient
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -19,7 +17,6 @@ import android.os.PowerManager
 import android.provider.Settings as AndroidSettings
 import android.view.View
 import android.view.WindowManager
-import android.view.animation.LinearInterpolator
 import java.util.Calendar
 import kotlin.math.min
 import kotlin.math.sin
@@ -33,6 +30,25 @@ class OrbActivity : Activity() {
 
     companion object {
         @Volatile var phase = "idle"
+        /** Loudness of the microphone right now, 0 to 1 (set by the voice client). */
+        @Volatile var micLevel = 0f
+        @Volatile private var replyEnv = FloatArray(0)
+        @Volatile private var replyPos: () -> Int = { -1 }
+        @Volatile var heardText = ""
+        @Volatile var replyText = ""
+
+        fun setReplyEnvelope(env: FloatArray, position: () -> Int) { replyEnv = env; replyPos = position }
+
+        fun caption(text: String, heard: Boolean) {
+            if (heard) { heardText = text; replyText = "" } else replyText = text
+        }
+
+        /** How loud the orb should look right now. */
+        fun level(): Float = when (phase) {
+            "listening" -> micLevel
+            "speaking" -> { val ms = replyPos(); val e = replyEnv; if (ms >= 0 && e.isNotEmpty()) e[(ms / 50).coerceIn(0, e.size - 1)] else 0.3f }
+            else -> 0f
+        }
         private var current: OrbActivity? = null
         private var screenWasOff = false
         private val main = Handler(Looper.getMainLooper())
@@ -45,6 +61,7 @@ class OrbActivity : Activity() {
                 if (newPhase == "idle") { a?.closeSoon(1500); return@post }
                 if (a != null) { a.orb.invalidate(); a.cancelClose(); return@post }
                 if (newPhase != "listening" || !allowed(ctx, settings)) return@post
+                heardText = ""; replyText = ""
                 screenWasOff = !ctx.getSystemService(PowerManager::class.java).isInteractive
                 try {
                     ctx.startActivity(Intent(ctx, OrbActivity::class.java)
@@ -108,63 +125,91 @@ class OrbActivity : Activity() {
         super.onDestroy()
     }
 
-    /** Draws the orb. Listening: breathing pulse. Thinking: spinning ring. Speaking: ripples. */
+    /**
+     * A soft, fluid glow on black: four coloured lights drift around each other and blend.
+     * Listening: they swell with your voice. Thinking: they swirl inside a ring of dots.
+     * Speaking: they move with Sehra's voice. Under it, what Sehra heard and its answer.
+     * Capped at 30 frames a second to keep the phone cool.
+     */
     class OrbView(ctx: Context) : View(ctx) {
-        private val core = Paint(Paint.ANTI_ALIAS_FLAG)
-        private val glow = Paint(Paint.ANTI_ALIAS_FLAG)
-        private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
-        private var t = 0f
-        private val anim = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 1000; repeatCount = ValueAnimator.INFINITE; interpolator = LinearInterpolator()
-            addUpdateListener { t += 1f / 60f; invalidate() }
-            start()
-        }
+        private val colors = intArrayOf(0xFF00C8BE.toInt(), 0xFF6E28DC.toInt(), 0xFF285AFF.toInt(), 0xFFC83CDC.toInt())
+        private val blob = Paint(Paint.ANTI_ALIAS_FLAG).apply { xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.SCREEN) }
+        private val label = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x8CFFFFFF.toInt(); textAlign = Paint.Align.CENTER; typeface = android.graphics.Typeface.create("sans-serif-light", android.graphics.Typeface.NORMAL) }
+        private val text = android.text.TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xE6FFFFFF.toInt(); typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.NORMAL) }
+        // smoothed look: orbit, speed, size, ring, loudness
+        private var orbit = 0.24f; private var speed = 0.6f; private var size = 0.3f; private var ring = 0f; private var lvl = 0f
+        private var clock = 0f
+        private var last = 0L
+        private var alive = true
+        private val tick = object : Runnable { override fun run() { if (alive) { invalidate(); postDelayed(this, 33) } } }
 
-        init { setBackgroundColor(Color.BLACK) }
+        init { setBackgroundColor(Color.BLACK); post(tick) }
 
-        fun stop() = anim.cancel()
+        fun stop() { alive = false; removeCallbacks(tick) }
+
+        private fun ease(cur: Float, target: Float, k: Float) = cur + (target - cur) * k
 
         override fun onDraw(c: Canvas) {
-            val cx = width / 2f; val cy = height / 2f
-            val base = min(width, height) * 0.22f
+            val now = android.os.SystemClock.uptimeMillis()
+            val dt = if (last == 0L) 0.033f else ((now - last) / 1000f).coerceIn(0f, 0.1f)
+            last = now
             val p = phase
-            val (inner, outer) = when (p) {
-                "thinking" -> 0xFFF5A524.toInt() to 0xFF4F6BFF.toInt()
-                "speaking" -> 0xFFE4C6FF.toInt() to 0xFFC77DFF.toInt()
-                else -> 0xFF9FB6FF.toInt() to 0xFF4F6BFF.toInt()
+            val k = (dt * 4f).coerceAtMost(1f)
+            val (tO, tS, tZ, tR) = when (p) {
+                "listening" -> listOf(0.30f, 1.1f, 1.0f, 0f)
+                "thinking" -> listOf(0.42f, 3.2f, 0.55f, 1f)
+                "speaking" -> listOf(0.34f, 1.6f, 1.05f, 0f)
+                else -> listOf(0.24f, 0.6f, 0.95f, 0f)
             }
-            val scale = when (p) {
-                "listening" -> 1f + 0.10f * sin(t * 7f)
-                "speaking" -> 1f + 0.06f * sin(t * 4f)
-                else -> 1f
+            orbit = ease(orbit, tO, k); speed = ease(speed, tS, k); size = ease(size, tZ, k); ring = ease(ring, tR, k)
+            lvl = ease(lvl, level(), (dt * 12f).coerceAtMost(1f))
+            clock += dt * speed
+            val t = clock
+            val w = width.toFloat(); val h = height.toFloat()
+            val cx = w / 2f; val cy = h * 0.42f
+            val base = min(w, h) * 0.26f
+
+            // halo
+            blob.shader = RadialGradient(cx, cy, base * 2.4f, 0x385A50FF, 0x00000000, Shader.TileMode.CLAMP)
+            c.drawCircle(cx, cy, base * 2.4f, blob)
+            for (i in 0 until 4) {
+                val a = t * (0.9f + i * 0.23f) + i * (Math.PI.toFloat() / 2f)
+                val ox = kotlin.math.cos(a) * base * orbit * (1f + 0.3f * sin(t * 0.7f + i))
+                val oy = sin(a * 1.17f) * base * orbit * (1f + 0.3f * kotlin.math.cos(t * 0.5f + i))
+                val r = base * size * (0.78f + 0.1f * sin(t * 1.9f + i * 1.7f)) * (1f + lvl * 0.45f)
+                val col = colors[i]
+                blob.shader = RadialGradient(cx + ox, cy + oy, r, intArrayOf(withAlpha(col, 158), withAlpha(col, 72), withAlpha(col, 0)),
+                    floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP)
+                c.drawCircle(cx + ox, cy + oy, r, blob)
             }
-            val r = base * scale
-            glow.shader = RadialGradient(cx, cy, r * 1.8f, intArrayOf(outer and 0x66FFFFFF, Color.TRANSPARENT), null, Shader.TileMode.CLAMP)
-            c.drawCircle(cx, cy, r * 1.8f, glow)
-            if (p == "speaking") {
-                for (i in 0 until 3) {
-                    val k = ((t * 0.55f) + i / 3f) % 1f
-                    ring.strokeWidth = base * 0.04f
-                    ring.color = outer
-                    ring.alpha = ((1f - k) * 200).toInt()
-                    c.drawCircle(cx, cy, r * (1f + k * 0.9f), ring)
+            val cr = base * 0.32f * size * (1f + lvl * 0.5f)
+            blob.shader = RadialGradient(cx, cy, cr, 0x47DCEBFF, 0x00FFFFFF, Shader.TileMode.CLAMP)
+            c.drawCircle(cx, cy, cr, blob)
+            if (ring > 0.05f) {
+                val rr = base * 1.25f; val dot = base * 0.08f
+                for (j in 0 until 24) {
+                    val a = j / 24f * 2f * Math.PI.toFloat() + t * 0.8f
+                    val x = cx + kotlin.math.cos(a) * rr; val y = cy + sin(a) * rr
+                    val al = ring * (0.25f + 0.75f * ((sin(a - t * 3f) + 1f) / 2f))
+                    blob.shader = RadialGradient(x, y, dot, withAlpha(0xFFB4C8FF.toInt(), (al * 255).toInt()), 0, Shader.TileMode.CLAMP)
+                    c.drawCircle(x, y, dot, blob)
                 }
             }
-            if (p == "thinking") {
-                c.save()
-                c.rotate(t * 330f, cx, cy)
-                ring.shader = SweepGradient(cx, cy, intArrayOf(inner, outer, 0xFFC77DFF.toInt(), inner), null)
-                ring.strokeWidth = base * 0.16f
-                ring.alpha = 255
-                c.drawCircle(cx, cy, r * 0.92f, ring)
-                ring.shader = null
-                c.restore()
-                core.shader = RadialGradient(cx - r * 0.3f, cy - r * 0.3f, r, 0xFF2B3560.toInt(), 0xFF141A33.toInt(), Shader.TileMode.CLAMP)
-                c.drawCircle(cx, cy, r * 0.82f, core)
-            } else {
-                core.shader = RadialGradient(cx - r * 0.3f, cy - r * 0.3f, r * 1.3f, intArrayOf(inner, outer, 0xFF2A1650.toInt()), floatArrayOf(0f, 0.45f, 1f), Shader.TileMode.CLAMP)
-                c.drawCircle(cx, cy, r, core)
+            blob.shader = null
+
+            // words
+            label.textSize = w * 0.04f
+            val state = when (p) { "listening" -> "Listening"; "thinking" -> "Thinking"; else -> "" }
+            if (state.isNotEmpty()) c.drawText(state, cx, h * 0.68f, label)
+            val words = if (p == "speaking" && replyText.isNotBlank()) replyText else if (heardText.isNotBlank()) "\u201C" + heardText + "\u201D" else ""
+            if (words.isNotEmpty()) {
+                text.textSize = w * 0.05f
+                val lay = android.text.StaticLayout.Builder.obtain(words, 0, minOf(words.length, 220), text, (w * 0.84f).toInt())
+                    .setAlignment(android.text.Layout.Alignment.ALIGN_CENTER).setMaxLines(4).setEllipsize(android.text.TextUtils.TruncateAt.END).build()
+                c.save(); c.translate(w * 0.08f, h * 0.72f); lay.draw(c); c.restore()
             }
         }
+
+        private fun withAlpha(col: Int, a: Int) = (a.coerceIn(0, 255) shl 24) or (col and 0xFFFFFF)
     }
 }
