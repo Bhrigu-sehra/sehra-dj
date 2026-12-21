@@ -347,6 +347,8 @@ class VoiceSession:
         text = await self.loop.run_in_executor(None, self.command_stt.transcribe, audio, self.beam_size)
         log.info("[%s] speech to text took %.1fs for %.1fs of audio", self.name, time.time() - t,
                  len(audio) / BYTES_PER_SEC)
+        if self.state != "busy":  # stopped (power button) while transcribing
+            return
         if self.engine == "whisper":
             command = strip_wake(text, self.words)
         else:

@@ -72,6 +72,8 @@ _TIME_Q = re.compile(r"^(what('s| is)? (the )?time( is it)?( now)?|what time is 
 _DATE_Q = re.compile(r"^(what('s| is)? (the |today's )?date( today)?|what day is (it )?(today)?|aaj (kya|kaun sa) (din|date|tarikh) hai)$")
 
 
+_STOP_Q = re.compile(r"^(no |okay |ok )?(stop|cancel|never ?mind|nothing|no thanks|no thank you|thats all|that is all|"
+                     r"leave it|forget it|bas|bas karo|rehne do|chhodo|kuch nahi|koi baat nahi)( please| now| thanks| thank you)?$")
 _MUTE_Q = re.compile(r"^(please )?(stop listening|mute( yourself| the mic| microphone)?|go to sleep|dont listen|do not listen)( please| now)?$")
 
 
@@ -116,6 +118,7 @@ class Sehra:
         self.ducked: dict[str, dict[str, str]] = {}   # device -> {session id: song id} we paused
         self.last_command: dict[str, str] = {}
         self.asked_back: set[str] = set()   # devices whose last reply ended with a question
+        self.turn: dict[str, int] = {}       # bumped by "stop": replies from older turns are dropped
         self.listen_after_question = bool(cfg["wake"].get("listen_after_question", True))
         self.history: collections.deque[dict] = collections.deque(maxlen=200)
         self.history_seq = 0
@@ -311,6 +314,11 @@ class Sehra:
         client = self.clients.get(session.name)
         self.log_event("heard", text, session.name)
         self.last_command[session.name] = text
+        turn = self.turn.get(session.name, 0)
+        if _STOP_Q.match(re.sub(r"[^a-z ]", "", text.lower()).strip()):
+            log.info("[%s] you said stop: ending the conversation", session.name)
+            await self.stop_conversation(session.name, "voice")
+            return
         if _MUTE_Q.match(re.sub(r"[^a-z ]", "", text.lower()).strip()):
             await self.set_muted(True, f"voice, {session.name}")
             quick = "Okay, I've stopped listening. Unmute me from the dashboard."
@@ -330,6 +338,9 @@ class Sehra:
             reply = f"Sorry, something went wrong. {str(e)[:120]}"
             if client:
                 await client.send_json({"type": "error", "text": str(e)[:300]})
+        if self.turn.get(session.name, 0) != turn:
+            log.info("[%s] dropped a reply: the conversation was stopped meanwhile", session.name)
+            return
         if not reply:
             reply = "Done."
         self.log_event("reply", reply, session.name)
@@ -451,6 +462,9 @@ class Sehra:
                             client.set_phase("idle")
                     elif kind == "hello":
                         log.info("%s says hello: %s", name, {k: v for k, v in data.items() if k != "type"})
+                    elif kind in ("stop", "cancel"):
+                        # The phone's power button (or any "stop" press): end this conversation now.
+                        await self.stop_conversation(name, data.get("by") or "phone button")
                     elif kind == "ptt":
                         if data.get("on"):
                             await session.push_to_talk_start()
@@ -537,6 +551,29 @@ class Sehra:
             # The phone app can use this to stop sending audio at all and show a muted icon.
             await c.send_json({"type": "mute", "on": on})
         self.broadcast("mute", {"muted": on})
+
+    async def stop_conversation(self, device: str, by: str = "") -> None:
+        """Stop listening, stop talking, forget the follow-up and go back to waiting for the wake word."""
+        self.turn[device] = self.turn.get(device, 0) + 1
+        self.asked_back.discard(device)
+        self.brain.forget(f"voice:{device}")
+        c = self.clients.get(device)
+        log.info("[%s] conversation stopped (%s)", device, by)
+        self.log_event("stop", by, device)
+        if not c:
+            return
+        c.session.state = "busy"   # done_speaking() then clears everything back to idle
+        c.session.done_speaking()
+        await c.send_json({"type": "stop"})  # the phone stops any reply that is playing
+        c.set_phase("idle")
+
+    async def api_stop(self, request: web.Request) -> web.Response:
+        """POST {"device": name} (or none for every device): end the conversation, like the power button."""
+        body = await request.json() if request.can_read_body else {}
+        devices = [body["device"]] if body.get("device") else list(self.clients)
+        for d in devices:
+            await self.stop_conversation(str(d), "dashboard")
+        return web.json_response({"ok": True, "stopped": devices})
 
     async def api_mute(self, request: web.Request) -> web.Response:
         """GET: {"muted": bool}. POST {"on": true|false}: mute or unmute the microphone."""
@@ -627,6 +664,7 @@ class Sehra:
         app.router.add_get("/api/health", self.api_health)
         app.router.add_post("/api/forget", self.api_forget_conversation)
         app.router.add_get("/api/events", self.api_events)
+        app.router.add_post("/api/stop", self.api_stop)
         app.router.add_route("GET", "/api/mute", self.api_mute)
         app.router.add_route("POST", "/api/mute", self.api_mute)
         app.router.add_get("/api/history", self.api_history)

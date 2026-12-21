@@ -186,6 +186,12 @@ Every call needs the token, as an `X-Token` header or `?token=` in the URL. Port
 - Server to phone: `{"type":"wake"}` (beep), `{"type":"thinking"}`, `{"type":"heard","text"}`,
   `{"type":"reply","text"}` followed by one binary WAV frame to play, `{"type":"error","text"}`,
   `{"type":"idle"}`, `{"type":"ping"}`.
+- Stop: the phone sends `{"type":"stop"}` (Sehra Cam: the power button) to end the conversation at
+  once: listening stops, a reply still being worked on is dropped, the follow-up context is forgotten,
+  and the server answers `{"type":"stop"}` so the phone stops any reply that is playing. Saying "never
+  mind", "that's all", "bas" or "rehne do" does the same, and so does `POST /api/stop {"device"?}`.
+- When a reply ends with a question, the server sends `{"type":"wake"}` again after `played`, so you can
+  answer without the wake word (`[wake] listen_after_question`).
 - Add `&ptt=1` for push to talk: send `{"type":"ptt","on":true}` and `{"type":"ptt","on":false}`
   around the speech instead of saying the wake word.
 
