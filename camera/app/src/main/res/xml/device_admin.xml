@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<device-admin>
+    <uses-policies>
+        <!-- lets Sehra Cam switch the screen back off after showing the wake word orb -->
+        <force-lock />
+    </uses-policies>
+</device-admin>
