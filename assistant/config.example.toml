@@ -18,7 +18,7 @@ whisper_model = "tiny"
 [stt]
 # tiny, base, small, medium. "small" is the best balance on an i3 for Hinglish.
 model = "small"
-language = "en"
+language = "en,hi"   # English and Hindi. "en" only is a little faster
 threads = 4
 
 [tts]

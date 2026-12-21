@@ -39,7 +39,8 @@ DEFAULTS: dict[str, Any] = {
     },
     "stt": {
         "model": "small",
-        "language": "en",
+        # "en,hi" understands English and Hindi (Hindi comes out in Devanagari). Hindi needs "small" or bigger.
+        "language": "en,hi",
         "threads": 4,
         # 1 is fastest. 2 to 5 can be a little more accurate but slower on an i3.
         "beam_size": 1,

@@ -159,7 +159,10 @@ class Brain:
         extra = []
         # Lives here rather than in CLAUDE.md so it reaches existing installs too.
         notes = ["Only end a reply with a question when you really need an answer: after a question the "
-                 "microphone opens again for the reply. Never end with filler like 'Anything else?'."]
+                 "microphone opens again for the reply. Never end with filler like 'Anything else?'.",
+                 "People may speak Hindi or Hinglish, which reaches you in Devanagari. Understand it, but always "
+                 "reply in English with Latin letters (Hindi words are fine if written in Latin letters), "
+                 "because the voice can only read English. Pass song and artist names to tools in Latin letters."]
         if self.allow_web:
             notes.insert(0, "You are not limited to the house. For general questions (news, prices like gold or "
                             "petrol, weather, sports, facts about people or places) use WebSearch, and WebFetch "

@@ -15,7 +15,12 @@ class Transcriber:
 
         log.info("Loading Whisper model %r (first run downloads it)", model)
         self.model = WhisperModel(model, device="cpu", compute_type="int8", cpu_threads=threads)
-        self.language = language or None
+        # "en", "hi", or a list like "en,hi": Whisper then picks the likelier of those for each
+        # command (one extra quick pass). Empty means any language, which on short clips often
+        # guesses Urdu or Punjabi for Hindi and writes the wrong script.
+        langs = [x.strip() for x in (language or "").replace(" ", ",").split(",") if x.strip()]
+        self.language = langs[0] if len(langs) == 1 else None
+        self.choices = langs if len(langs) > 1 else []
         self.initial_prompt = initial_prompt or None
         # CTranslate2 models are not happy being used from several threads at once.
         self.lock = threading.Lock()
@@ -26,9 +31,20 @@ class Transcriber:
         if audio.size < 1600:  # under 0.1 s
             return ""
         with self.lock:
+            language = self.language
+            if self.choices and not strict:
+                _, _, probs = self.model.detect_language(audio)
+                p = dict(probs)
+                # Hindi spoken casually is often scored as Urdu: count it as Hindi.
+                if "hi" in self.choices:
+                    p["hi"] = p.get("hi", 0) + p.get("ur", 0)
+                language = max(self.choices, key=lambda c: p.get(c, 0))
+                log.info("language: %s (%s)", language, ", ".join(f"{c} {p.get(c, 0):.2f}" for c in self.choices))
+            elif self.choices:
+                language = self.choices[0]
             segments, _info = self.model.transcribe(
                 audio,
-                language=self.language,
+                language=language,
                 beam_size=beam_size,
                 vad_filter=False,
                 condition_on_previous_text=False,
