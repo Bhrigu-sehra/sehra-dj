@@ -77,10 +77,47 @@ class VoiceClient(private val svc: CameraService) {
         }
         running = true
         backoffMs = 2000
+        try {
+            svc.registerReceiver(powerKey, android.content.IntentFilter().apply {
+                addAction(android.content.Intent.ACTION_SCREEN_OFF); addAction(android.content.Intent.ACTION_SCREEN_ON)
+            })
+        } catch (_: Exception) {}
         connect()
     }
 
+    /** Where the current conversation is: idle, listening, thinking or speaking. */
+    @Volatile private var phase = "idle"
+    @Volatile private var activeSince = 0L
+
+    /**
+     * The power button ends a conversation. Android doesn't tell apps about the button itself,
+     * only that the screen went off (or on). Presses while nothing is happening are ignored, and
+     * so is the screen coming on by itself when the orb appears.
+     */
+    private val powerKey = object : android.content.BroadcastReceiver() {
+        override fun onReceive(c: android.content.Context, i: android.content.Intent) {
+            if (phase == "idle") return
+            if (i.action == android.content.Intent.ACTION_SCREEN_ON && android.os.SystemClock.elapsedRealtime() - activeSince < 2500) return
+            val ws = socket ?: return
+            ws.send(JSONObject().put("type", "stop").toString())
+            svc.log("Voice: stopped with the power button")
+            stopReply()
+        }
+    }
+
+    /** Ends what's going on right now: cuts the reply off and lets the orb go. */
+    private fun stopReply() {
+        main.post {
+            expectingWav = false
+            player?.let { try { it.stop() } catch (_: Exception) {}; it.release() }
+            player = null
+            orb("idle")
+            state = if (connected) (if (muted) "Muted, microphone off" else "Connected, listening") else state
+        }
+    }
+
     fun stop() {
+        if (running) try { svc.unregisterReceiver(powerKey) } catch (_: Exception) {}
         running = false
         main.removeCallbacksAndMessages(null)
         socket?.close(1000, "off")
@@ -124,6 +161,7 @@ class VoiceClient(private val svc: CameraService) {
                     "wake" -> { tone(ToneGenerator.TONE_PROP_BEEP, 150); state = "Listening to you…"; orb("listening") }
                     "thinking" -> { state = "Thinking…"; orb("thinking") }
                     "idle" -> if (player == null) orb("idle")
+                    "stop" -> stopReply()
                     "mute" -> main.post { setMuted(ws, o.optBoolean("on")) }
                     "reply" -> { lastReply = o.optString("text"); expectingWav = true; OrbActivity.caption(o.optString("text"), false) }
                     "heard" -> OrbActivity.caption(o.optString("text"), true)
@@ -264,7 +302,11 @@ class VoiceClient(private val svc: CameraService) {
         return out
     }
 
-    private fun orb(phase: String) = OrbActivity.update(svc, svc.settings, phase)
+    private fun orb(p: String) {
+        if (phase == "idle" && p != "idle") activeSince = android.os.SystemClock.elapsedRealtime()
+        phase = p
+        OrbActivity.update(svc, svc.settings, p)
+    }
 
     private fun tone(type: Int, ms: Int) {
         try {

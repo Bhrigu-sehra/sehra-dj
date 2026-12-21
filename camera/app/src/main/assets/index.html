@@ -152,7 +152,9 @@
 
   .card.sehra { max-width: 900px; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; }
   .shead { display: flex; align-items: center; gap: 12px; }
-  .shead .mutebtn { margin-left: auto; }
+  .shead #sStop { margin-left: auto; }
+  .shead #sStop:not([hidden]) + #sMute { margin-left: 0; }
+  .shead #sMute { margin-left: auto; }
   .sstate { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--muted); }
   .sstate i { width: 10px; height: 10px; border-radius: 50%; background: var(--line); }
   .sstate.idle i { background: var(--green); }
@@ -344,6 +346,7 @@
     <div class="card sehra">
       <div class="shead">
         <h2 style="margin:0">Sehra</h2>
+        <button class="mutebtn" id="sStop" onclick="sehraStopTalk()" hidden>■ Stop</button>
         <button class="mutebtn" id="sMute" onclick="sehraMute()" hidden>🎙 Mic on</button>
       </div>
       <div class="orbwrap">
@@ -673,7 +676,7 @@ function stopLive() { liveGen++; $('live').removeAttribute('src'); }
    The browser talks straight to the Sehra service on the NAS, the phone only hands over its address and token. */
 let sehra = null, sehraTimer = null, sehraLast = 0, sehraBusy = false, sehraAsking = false, sehraES = null, sehraServerState = 'idle', sehraMuted = false;
 const sehraLabels = { muted: 'Muted, Sehra isn\'t listening', idle: 'Ready', listening: 'Listening…', thinking: 'Thinking…', speaking: 'Speaking…' };
-function sehraSetState(st, label) { if (sehraMuted && st && st !== 'muted') { st = 'muted'; label = 'Muted, Sehra isn\'t listening'; } const e = $('sState'); e.className = 'sstate ' + (st || ''); e.lastElementChild.textContent = label || sehraLabels[st] || st || ''; $('sOrb').className = 'orb ' + (st || 'off'); orbKick(); }
+function sehraSetState(st, label) { if (sehraMuted && st && st !== 'muted') { st = 'muted'; label = 'Muted, Sehra isn\'t listening'; } const e = $('sState'); e.className = 'sstate ' + (st || ''); e.lastElementChild.textContent = label || sehraLabels[st] || st || ''; $('sStop').hidden = !['listening', 'thinking', 'speaking'].includes(st); $('sOrb').className = 'orb ' + (st || 'off'); orbKick(); }
 /* Same fluid glow as the phone screen: soft lights that blend, swell with voice, swirl while thinking. */
 const orbFx = { cur: [.24, .6, .95, 0], lvl: 0, clock: 0, last: 0, raf: 0 };
 function orbLoop(now) {
@@ -716,6 +719,10 @@ function sehraShowMute(m) {
   sehraMuted = m;
   const b = $('sMute'); b.hidden = false; b.classList.toggle('muted', m); b.textContent = m ? '🔇 Muted, click to unmute' : '🎙 Mic on';
   sehraSetState(m ? 'muted' : sehraServerState);
+}
+async function sehraStopTalk() {
+  try { await sehraFetch('/api/stop', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }); sehraSetState('idle'); }
+  catch (e) { toast('Couldn\'t reach Sehra to stop it'); }
 }
 async function sehraMute() {
   const want = !sehraMuted; $('sMute').disabled = true;
