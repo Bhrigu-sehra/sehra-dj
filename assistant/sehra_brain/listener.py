@@ -136,8 +136,16 @@ class VoiceSession:
         on_command: Callable[["VoiceSession", str], Awaitable[None]],
         push_to_talk: bool = False,
         beam_size: int = 1,
+        on_clip: Callable[[str, bytes, float | None], None] | None = None,
     ):
         self.beam_size = beam_size
+        # Wake word clips for retraining on your voice: the last few seconds of audio while idle.
+        self.on_clip = on_clip
+        self.recent: collections.deque[bytes] = collections.deque(maxlen=40)  # ~3.2 s of 80 ms chunks
+        self.record_until = 0.0            # "record" mode: save each thing you say, don't wake
+        self.rec_seg: bytearray | None = bytearray()
+        self.rec_silence = 0.0
+        self.rec_count = 0
         self.name = name
         self.engine = wake_engine
         self.words = {w.lower() for w in wake_words}
@@ -231,13 +239,57 @@ class VoiceSession:
             if self.push_to_talk:
                 return
             if self.engine == "openwakeword" and self.oww is not None:
-                await self._feed_oww(chunk)
+                await self._feed_oww(chunk, is_speech)
                 return
             await self._feed_idle_whisper(chunk, dur, is_speech)
         elif self.state == "listening":
             await self._feed_listening(chunk, dur, is_speech)
 
-    async def _feed_oww(self, chunk: bytes) -> None:
+    def _recent_audio(self, seconds: float) -> bytes:
+        audio = b"".join(self.recent)
+        return audio[-int(seconds * BYTES_PER_SEC) // 2 * 2:]
+
+    def start_recording(self, seconds: float) -> None:
+        self.record_until = time.time() + seconds
+        self.rec_seg = bytearray()
+        self.rec_silence = 0.0
+        self.rec_count = 0
+
+    def _feed_record(self, chunk: bytes, is_speech: bool) -> None:
+        """Record mode: every separate thing you say (0.4 s to 3 s long) becomes one clip."""
+        dur = len(chunk) / BYTES_PER_SEC
+        if self.rec_seg is None:  # skipping a long stretch of talk until the next pause
+            if not is_speech:
+                self.rec_seg = bytearray()
+            return
+        if is_speech:
+            if not self.rec_seg:
+                self.rec_seg += b"".join(list(self.recent)[-4:-1])  # a little audio from just before
+            self.rec_seg += chunk
+            self.rec_silence = 0.0
+        elif self.rec_seg:
+            self.rec_seg += chunk
+            self.rec_silence += dur
+            if self.rec_silence >= 0.4:
+                length = len(self.rec_seg) / BYTES_PER_SEC
+                if 0.6 <= length <= 3.5 and self.on_clip:
+                    self.on_clip("mine", bytes(self.rec_seg), None)
+                    self.rec_count += 1
+                self.rec_seg = bytearray()
+                self.rec_silence = 0.0
+        if self.rec_seg is not None and len(self.rec_seg) > 4 * BYTES_PER_SEC:  # too long for a wake word
+            self.rec_seg = None
+
+    async def _feed_oww(self, chunk: bytes, is_speech: bool = False) -> None:
+        self.recent.append(chunk)
+        if self.record_until:
+            if time.time() < self.record_until:
+                self._feed_record(chunk, is_speech)
+                self.oww.predict(np.frombuffer(chunk, dtype=np.int16))  # keep its state moving
+                return
+            self.record_until = 0.0
+            await self.on_event({"type": "recorded", "count": self.rec_count})
+            self.oww.reset()
         audio = np.frombuffer(chunk, dtype=np.int16)
         scores = self.oww.predict(audio)
         score = max(scores.values()) if scores else 0.0
@@ -251,9 +303,14 @@ class VoiceSession:
         elif self.oww_peak and time.time() - self.oww_peak_at > 1.0:
             # A burst that looked a bit like the wake word but didn't wake it. Only the score is logged.
             log.info("[%s] near miss: score %.2f (threshold %.2f)", self.name, self.oww_peak, self.oww_threshold)
+            if self.on_clip and self.oww_peak >= 0.2:
+                self.on_clip("near", self._recent_audio(3.0), self.oww_peak)
             self.oww_peak = 0.0
         if self.oww_hits >= self.oww_patience:
             log.info("[%s] wake word (openwakeword, score %.2f, %d frames)", self.name, score, self.oww_hits)
+            if self.on_clip:
+                self.on_clip("hits", self._recent_audio(2.5), score)
+            self.recent.clear()
             self.oww.reset()
             self.oww_hits = 0
             self.oww_peak = 0.0

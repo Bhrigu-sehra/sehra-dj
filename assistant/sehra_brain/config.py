@@ -33,6 +33,10 @@ DEFAULTS: dict[str, Any] = {
         "openwakeword_patience": 2,
         # When Sehra's reply ends with a question, open the mic again (with a beep) so you can just answer.
         "listen_after_question": True,
+        # Keep short clips of wakes and near misses on the NAS (data_dir/wake_clips) to retrain the
+        # wake word on your voice. Newest clips_max of each kind are kept; nothing leaves the NAS.
+        "save_clips": True,
+        "clips_max": 500,
         "vad_level": 2,
         # Log every sentence the wake check hears. Handy when tuning, but it writes down room talk.
         "log_overheard": False,

@@ -192,6 +192,11 @@ Every call needs the token, as an `X-Token` header or `?token=` in the URL. Port
   mind", "that's all", "bas" or "rehne do" does the same, and so does `POST /api/stop {"device"?}`.
 - When a reply ends with a question, the server sends `{"type":"wake"}` again after `played`, so you can
   answer without the wake word (`[wake] listen_after_question`).
+- Wake word clips (to retrain on your voice): with `[wake] save_clips = true` (the default), each wake
+  saves about 2.5 s to `<data_dir>/wake_clips/hits`, and near misses go to `near`. Saying "Hey Sofia,
+  record my wake word" (or `POST /api/clips {"action":"record","seconds":60}`) records a minute of you
+  repeating it into `mine`. `GET /api/clips` shows counts, `POST /api/clips {"action":"delete"}` deletes
+  them all. The newest `clips_max` (500) of each kind are kept, and nothing leaves the NAS.
 - Add `&ptt=1` for push to talk: send `{"type":"ptt","on":true}` and `{"type":"ptt","on":false}`
   around the speech instead of saying the wake word.
 

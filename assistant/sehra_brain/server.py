@@ -33,6 +33,7 @@ from .music import Music
 from .listener import VoiceSession
 from .stt import Transcriber
 from .tts import Speaker, wav_seconds
+from .clips import ClipStore
 
 log = logging.getLogger("sehra")
 STATIC = Path(__file__).parent / "static"
@@ -72,6 +73,7 @@ _TIME_Q = re.compile(r"^(what('s| is)? (the )?time( is it)?( now)?|what time is 
 _DATE_Q = re.compile(r"^(what('s| is)? (the |today's )?date( today)?|what day is (it )?(today)?|aaj (kya|kaun sa) (din|date|tarikh) hai)$")
 
 
+_RECORD_Q = re.compile(r"\b(record|train|learn)\b.*\b(wake ?word|my voice|name)\b")
 _STOP_Q = re.compile(r"^(no |okay |ok )?(stop|cancel|never ?mind|nothing|no thanks|no thank you|thats all|that is all|"
                      r"leave it|forget it|bas|bas karo|rehne do|chhodo|kuch nahi|koi baat nahi)( please| now| thanks| thank you)?$")
 _MUTE_Q = re.compile(r"^(please )?(stop listening|mute( yourself| the mic| microphone)?|go to sleep|dont listen|do not listen)( please| now)?$")
@@ -123,6 +125,9 @@ class Sehra:
         self.history: collections.deque[dict] = collections.deque(maxlen=200)
         self.history_seq = 0
         self.listeners: set[asyncio.Queue] = set()
+        self.clips = ClipStore(cfg.data_dir / "wake_clips", bool(w.get("save_clips", True)),
+                               int(w.get("clips_max", 500)))
+        self.pending_record: dict[str, float] = {}  # device -> seconds to record once the prompt has played
         self.mute_file = cfg.data_dir / "muted"
         self.muted = self.mute_file.exists()  # survives restarts
         self.reminders_file = cfg.data_dir / "reminders.json"
@@ -319,6 +324,12 @@ class Sehra:
             log.info("[%s] you said stop: ending the conversation", session.name)
             await self.stop_conversation(session.name, "voice")
             return
+        if self.wake_engine == "openwakeword" and _RECORD_Q.search(text.lower()):
+            self.pending_record[session.name] = 60
+            if client and not client.ws.closed:
+                await self.speak(client, "Okay. After this, for one minute, say the wake word again and again, "
+                                         "with a short pause each time. Try near and far, loud and soft.")
+            return
         if _MUTE_Q.match(re.sub(r"[^a-z ]", "", text.lower()).strip()):
             await self.set_muted(True, f"voice, {session.name}")
             quick = "Okay, I've stopped listening. Unmute me from the dashboard."
@@ -353,6 +364,14 @@ class Sehra:
         async def on_event(ev: dict) -> None:
             if ev.get("type") == "wake":
                 self.log_event("wake", "", name)
+            if ev.get("type") == "recorded":
+                n = int(ev.get("count") or 0)
+                total = self.clips.counts()["mine"]
+                log.info("[%s] recording done: %d new clips (%d in all)", name, n, total)
+                c = ws_client_box.get("client")
+                if c and not c.ws.closed:
+                    asyncio.create_task(self.speak(c, f"Done. I saved {n} clips of your voice, {total} in all."))
+                return
             c = ws_client_box.get("client")
             if c and ev.get("type") in ("wake", "thinking", "idle"):
                 c.set_phase({"wake": "listening", "thinking": "thinking", "idle": "idle"}[ev["type"]])
@@ -390,6 +409,7 @@ class Sehra:
             on_command=on_command,
             push_to_talk=push_to_talk,
             beam_size=int(self.cfg["stt"].get("beam_size", 1)),
+            on_clip=lambda kind, pcm, score: self.clips.save(kind, pcm, name, score),
         )
 
     @staticmethod
@@ -452,7 +472,11 @@ class Sehra:
                     kind = data.get("type")
                     if kind == "played":
                         session.done_speaking()
-                        if name in self.asked_back and not self.muted and not session.push_to_talk:
+                        if name in self.pending_record:
+                            session.start_recording(self.pending_record.pop(name))
+                            log.info("[%s] recording wake word clips", name)
+                            client.set_phase("idle")
+                        elif name in self.asked_back and not self.muted and not session.push_to_talk:
                             # Sehra asked you something: listen for the answer without "Hey Jarvis".
                             self.asked_back.discard(name)
                             log.info("[%s] reply was a question, listening for the answer", name)
@@ -575,6 +599,27 @@ class Sehra:
             await self.stop_conversation(str(d), "dashboard")
         return web.json_response({"ok": True, "stopped": devices})
 
+    async def api_clips(self, request: web.Request) -> web.Response:
+        """GET: how many wake word clips are kept. POST {"action": "record", "seconds": 60, "device"?}
+        starts record mode (after a spoken prompt). POST {"action": "delete"} deletes them all."""
+        if request.method == "POST":
+            body = await request.json() if request.can_read_body else {}
+            action = body.get("action")
+            if action == "delete":
+                return web.json_response({"deleted": self.clips.delete_all()})
+            if action == "record":
+                secs = max(10, min(int(body.get("seconds") or 60), 300))
+                devices = [body["device"]] if body.get("device") else list(self.clients)
+                for d in devices:
+                    c = self.clients.get(d)
+                    if c:
+                        self.pending_record[d] = secs
+                        asyncio.create_task(self.speak(c, f"When I stop talking, I will record for {secs} seconds. "
+                                                          "Say the wake word again and again, with a pause each time."))
+                return web.json_response({"recording": devices, "seconds": secs})
+        return web.json_response({"enabled": self.clips.enabled, "max_per_kind": self.clips.max,
+                                  "folder": str(self.clips.root), "counts": self.clips.counts()})
+
     async def api_mute(self, request: web.Request) -> web.Response:
         """GET: {"muted": bool}. POST {"on": true|false}: mute or unmute the microphone."""
         if request.method == "POST":
@@ -665,6 +710,8 @@ class Sehra:
         app.router.add_post("/api/forget", self.api_forget_conversation)
         app.router.add_get("/api/events", self.api_events)
         app.router.add_post("/api/stop", self.api_stop)
+        app.router.add_route("GET", "/api/clips", self.api_clips)
+        app.router.add_route("POST", "/api/clips", self.api_clips)
         app.router.add_route("GET", "/api/mute", self.api_mute)
         app.router.add_route("POST", "/api/mute", self.api_mute)
         app.router.add_get("/api/history", self.api_history)
