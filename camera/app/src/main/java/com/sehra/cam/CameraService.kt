@@ -121,6 +121,9 @@ class CameraService : LifecycleService() {
     @Volatile private var lastImageAt = 0L
     @Volatile private var boundAt = 0L
     private var watchdogRestarts = 0
+    /** Steps down after repeated freezes: 0 normal, 1 video at HD, 2 live view only (no recording). */
+    private var degrade = 0
+    private var degradeLens = ""
     @Volatile private var lastMotionCheck = 0L
     @Volatile var lastMotionAt = 0L
         private set
@@ -278,7 +281,9 @@ class CameraService : LifecycleService() {
                 analysis.setAnalyzer(analysisExec, ::analyze)
                 imageAnalysis = analysis
 
-                val quality = when (settings.str("videoQuality")) {
+                val lensNow = settings.str("lens")
+                if (lensNow != degradeLens) { degrade = 0; degradeLens = lensNow }
+                val quality = if (degrade >= 1) Quality.HD else when (settings.str("videoQuality")) {
                     "SD" -> Quality.SD
                     "HD" -> Quality.HD
                     else -> Quality.FHD
@@ -294,6 +299,7 @@ class CameraService : LifecycleService() {
                 if (!p.hasCamera(selector)) selector = if (front) CameraSelector.DEFAULT_BACK_CAMERA else CameraSelector.DEFAULT_FRONT_CAMERA
 
                 camera = try {
+                    if (degrade >= 2) throw IllegalStateException("live view only after repeated freezes")
                     p.bindToLifecycle(this, selector, analysis, vc).also { videoCapture = vc }
                 } catch (e: Exception) {
                     Log.w(TAG, "stream + recording together not supported, streaming only", e)
@@ -437,7 +443,9 @@ class CameraService : LifecycleService() {
         val now = SystemClock.elapsedRealtime()
         if (now - boundAt < 15_000 || now - maxOf(lastImageAt, boundAt) < 15_000) return
         watchdogRestarts++
-        log("Camera stopped sending pictures, restarting it")
+        // Some phones freeze one camera when it streams and records at full quality together. Step down.
+        if (lastImageAt < boundAt && degrade < 2) degrade++
+        log("Camera stopped sending pictures, restarting it" + when (degrade) { 1 -> " with HD recording"; 2 -> " with live view only, recording off"; else -> "" })
         boundAt = now
         bindCamera()
     }
