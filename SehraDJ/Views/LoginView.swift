@@ -16,9 +16,11 @@ struct LoginView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
-                Image(systemName: "dot.radiowaves.left.and.right")
-                    .font(.system(size: 40, weight: .bold))
-                    .foregroundStyle(theme.accent)
+                Image("Logo")
+                    .resizable()
+                    .frame(width: 72, height: 72)
+                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .shadow(color: .black.opacity(0.25), radius: 10, y: 4)
                     .padding(.top, 60)
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Sehra DJ")

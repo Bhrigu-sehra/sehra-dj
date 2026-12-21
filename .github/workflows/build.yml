@@ -3,7 +3,7 @@ name: Build IPA
 on:
   push:
     branches: [main, "claude/**"]
-    paths-ignore: ["docs/**", "*.md", "desktop/**", ".github/workflows/desktop.yml"]
+    paths-ignore: ["docs/**", "*.md", "desktop/**", ".github/workflows/desktop.yml", ".github/workflows/android.yml"]
   workflow_dispatch:
 
 permissions:

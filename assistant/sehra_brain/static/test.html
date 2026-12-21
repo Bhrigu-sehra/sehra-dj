@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sehra test page</title>
+<style>
+  :root { color-scheme: dark; --bg:#14121c; --card:#1f1b2b; --ink:#eee8f7; --dim:#a69cbc; --acc:#f2a541; --acc2:#8f5cf7; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:16px/1.45 system-ui, sans-serif; background:var(--bg); color:var(--ink); }
+  main { max-width:720px; margin:0 auto; padding:24px 16px 48px; }
+  h1 { font-size:24px; margin:0 0 4px; } h1 span { color:var(--acc); }
+  p.sub { color:var(--dim); margin:0 0 20px; }
+  .card { background:var(--card); border-radius:14px; padding:16px; margin-bottom:16px; }
+  label { display:block; color:var(--dim); font-size:13px; margin-bottom:6px; }
+  input[type=text], input[type=password] { width:100%; padding:10px 12px; border-radius:10px; border:1px solid #3a3350; background:#120f19; color:var(--ink); font-size:16px; }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .row input[type=text] { flex:1; }
+  button { padding:10px 16px; border-radius:10px; border:0; background:var(--acc2); color:white; font-size:15px; cursor:pointer; }
+  button.secondary { background:#3a3350; }
+  button:disabled { opacity:.5; cursor:default; }
+  #talk { background:var(--acc); color:#1b1426; font-weight:600; min-width:160px; user-select:none; }
+  #talk.on { background:#ff6b6b; }
+  #state { font-weight:600; color:var(--acc); }
+  #log { font:13px/1.5 ui-monospace, monospace; white-space:pre-wrap; max-height:320px; overflow:auto; color:var(--dim); }
+  .you { color:var(--ink); } .sehra { color:var(--acc); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Hey <span>Sehra</span></h1>
+  <p class="sub">Test the assistant from a browser. Type a request, or connect the mic and talk.</p>
+
+  <div class="card">
+    <label for="token">Token (from config.toml, saved in this browser)</label>
+    <input id="token" type="password" autocomplete="off">
+  </div>
+
+  <div class="card">
+    <label for="q">Type a request</label>
+    <div class="row">
+      <input id="q" type="text" placeholder="How's the server doing?">
+      <button id="ask">Ask</button>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <label style="margin:0"><input type="checkbox" id="speak" checked> Speak the answer</label>
+    </div>
+  </div>
+
+  <div class="card">
+    <label>Talk (the mic needs this page opened as localhost, see the README)</label>
+    <div class="row">
+      <button id="connect" class="secondary">Connect mic</button>
+      <button id="talk" disabled>Hold to talk</button>
+      <label style="margin:0"><input type="checkbox" id="handsfree"> Hands-free ("Hey Sehra")</label>
+    </div>
+    <p>State: <span id="state">not connected</span></p>
+  </div>
+
+  <div class="card"><div id="log"></div></div>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const tokenEl = $("token");
+tokenEl.value = localStorage.getItem("sehraToken") || "";
+tokenEl.onchange = () => localStorage.setItem("sehraToken", tokenEl.value.trim());
+const token = () => tokenEl.value.trim();
+
+function log(text, cls) {
+  const line = document.createElement("div");
+  if (cls) line.className = cls;
+  line.textContent = `${new Date().toLocaleTimeString()}  ${text}`;
+  $("log").prepend(line);
+}
+
+// ---------- typed requests ----------
+async function ask() {
+  const text = $("q").value.trim();
+  if (!text) return;
+  $("q").value = "";
+  log(`You: ${text}`, "you");
+  $("ask").disabled = true;
+  try {
+    const r = await fetch("api/ask", { method: "POST", headers: { "Content-Type": "application/json", "X-Token": token() },
+      body: JSON.stringify({ text, channel: "test-page", source: "test page" }) });
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.error || r.status);
+    log(`Sehra: ${data.text}`, "sehra");
+    if ($("speak").checked) new Audio(`api/tts?token=${encodeURIComponent(token())}&text=${encodeURIComponent(data.text)}`).play();
+  } catch (e) { log(`Error: ${e.message}`); }
+  $("ask").disabled = false;
+}
+$("ask").onclick = ask;
+$("q").onkeydown = e => { if (e.key === "Enter") ask(); };
+
+// ---------- mic over the same protocol the phone uses ----------
+let ws = null, ctx = null, node = null, stream = null, pending = null, pttOn = false;
+
+const workletCode = `
+class Pcm extends AudioWorkletProcessor {
+  constructor() { super(); this.buf = new Int16Array(1280); this.n = 0; }
+  process(inputs) {
+    const ch = inputs[0][0];
+    if (ch) for (let i = 0; i < ch.length; i++) {
+      const s = Math.max(-1, Math.min(1, ch[i]));
+      this.buf[this.n++] = s < 0 ? s * 0x8000 : s * 0x7fff;
+      if (this.n === 1280) { this.port.postMessage(this.buf.buffer.slice(0)); this.n = 0; }
+    }
+    return true;
+  }
+}
+registerProcessor("pcm", Pcm);`;
+
+function beep(freq = 880, ms = 140) {
+  const a = new AudioContext(); const o = a.createOscillator(); const g = a.createGain();
+  o.frequency.value = freq; g.gain.value = 0.15; o.connect(g); g.connect(a.destination);
+  o.start(); setTimeout(() => { o.stop(); a.close(); }, ms);
+}
+
+async function connect() {
+  if (ws) { ws.close(); return; }
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
+  } catch (e) { log(`Mic not available: ${e.message}. Open this page as http://localhost:8765 (see README).`); return; }
+  ctx = new AudioContext({ sampleRate: 16000 });
+  await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([workletCode], { type: "application/javascript" })));
+  node = new AudioWorkletNode(ctx, "pcm");
+  ctx.createMediaStreamSource(stream).connect(node);
+  const proto = location.protocol === "https:" ? "wss" : "ws";
+  const ptt = $("handsfree").checked ? "0" : "1";
+  ws = new WebSocket(`${proto}://${location.host}${location.pathname.replace(/[^/]*$/, "")}stream?device=browser&ptt=${ptt}&token=${encodeURIComponent(token())}`);
+  ws.binaryType = "arraybuffer";
+  ws.onopen = () => {
+    ws.send(JSON.stringify({ type: "hello", app: "test-page" }));
+    $("state").textContent = ptt === "1" ? "connected, hold the button to talk" : "listening for \"Hey Sehra\"";
+    $("connect").textContent = "Disconnect"; $("talk").disabled = ptt !== "1";
+    node.port.onmessage = e => { if (ws && ws.readyState === 1) ws.send(e.data); };
+  };
+  ws.onmessage = e => {
+    if (typeof e.data !== "string") {
+      const url = URL.createObjectURL(new Blob([e.data], { type: "audio/wav" }));
+      const a = new Audio(url);
+      const done = () => { URL.revokeObjectURL(url); ws && ws.send(JSON.stringify({ type: "played" })); $("state").textContent = "ready"; };
+      a.onended = done; a.onerror = done; a.play().catch(done);
+      $("state").textContent = "speaking";
+      return;
+    }
+    const m = JSON.parse(e.data);
+    if (m.type === "wake") { beep(); $("state").textContent = "listening..."; }
+    else if (m.type === "thinking") $("state").textContent = "thinking...";
+    else if (m.type === "heard") log(`You (voice): ${m.text}`, "you");
+    else if (m.type === "reply") log(`Sehra: ${m.text}`, "sehra");
+    else if (m.type === "error") { beep(300, 300); log(`Error: ${m.text}`); }
+    else if (m.type === "idle") $("state").textContent = "ready";
+  };
+  ws.onclose = e => {
+    log(e.code === 1006 ? "Connection closed (wrong token?)" : "Disconnected");
+    $("state").textContent = "not connected"; $("connect").textContent = "Connect mic"; $("talk").disabled = true;
+    stream && stream.getTracks().forEach(t => t.stop()); ctx && ctx.close(); ws = null;
+  };
+}
+$("connect").onclick = connect;
+
+function ptt(on) {
+  if (!ws || ws.readyState !== 1 || on === pttOn) return;
+  pttOn = on; $("talk").classList.toggle("on", on);
+  ws.send(JSON.stringify({ type: "ptt", on }));
+}
+$("talk").onpointerdown = () => ptt(true);
+$("talk").onpointerup = () => ptt(false);
+$("talk").onpointerleave = () => ptt(false);
+</script>
+</body>
+</html>
