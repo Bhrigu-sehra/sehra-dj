@@ -836,6 +836,7 @@ async function refresh() {
   else if (s.paused) pills.push(['bad', '⏸ Camera off']);
   else pills.push(['', (s.lens === 'front' ? 'Front' : 'Back') + ' camera']);
   if (s.recording) pills.push(['rec', '● Recording']);
+  if (!s.paused && s.hiRes !== undefined) pills.push(['', s.hiRes ? 'Best quality' : 'Low quality (cool)']);
   if (s.secureMode) pills.push([s.paused ? 'bad' : '', s.paused ? '🛡 Secure mode (can\'t see, camera off)' : '🛡 Secure mode']);
   if (s.motionNow) pills.push(['motion', 'Motion']);
   pills.push(['', 'Battery ' + s.battery + '%' + (s.charging ? ' ⚡' : '')]);

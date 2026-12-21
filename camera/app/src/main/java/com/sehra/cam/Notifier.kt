@@ -65,6 +65,12 @@ class Notifier(private val svc: CameraService) {
         }
     }
 
+    /** Something is wrong with the camera itself: tell the user on WhatsApp. */
+    fun problem(text: String) {
+        if (url.isBlank()) return
+        exec.execute { post(base("camera_problem").put("text", text)) }
+    }
+
     /** Test button on the dashboard. Returns null on success or an error. */
     fun test(): String? {
         if (url.isBlank()) return "Fill in the webhook address first."

@@ -123,6 +123,10 @@ class CameraService : LifecycleService() {
     private var watchdogRestarts = 0
     /** Steps down after repeated freezes: 0 normal, 1 video at HD, 2 live view only (no recording). */
     private var degrade = 0
+    /** Picture quality the camera is running at now: false = low (cool), true = best. */
+    @Volatile var hiRes = false
+        private set
+    private var lastProfileSwitch = 0L
     private var degradeLens = ""
     @Volatile private var lastMotionCheck = 0L
     @Volatile var lastMotionAt = 0L
@@ -265,7 +269,11 @@ class CameraService : LifecycleService() {
                 if (paused) return@addListener
 
                 val rot = effectiveRotation()
-                val w = settings.num("streamWidth")
+                val want = wantHiRes()
+                hiRes = want
+                lastProfileSwitch = SystemClock.elapsedRealtime()
+                // Low quality most of the time keeps the phone cool. Best quality only when it matters.
+                val w = if (want) settings.num("streamWidth") else 640
                 val h = w * 9 / 16
                 val analysis = ImageAnalysis.Builder()
                     .setResolutionSelector(
@@ -283,14 +291,14 @@ class CameraService : LifecycleService() {
 
                 val lensNow = settings.str("lens")
                 if (lensNow != degradeLens) { degrade = 0; degradeLens = lensNow }
-                val quality = if (degrade >= 1) Quality.HD else when (settings.str("videoQuality")) {
+                val quality = if (!want) Quality.SD else if (degrade >= 1) Quality.HD else when (settings.str("videoQuality")) {
                     "SD" -> Quality.SD
                     "HD" -> Quality.HD
                     else -> Quality.FHD
                 }
                 val recorder = Recorder.Builder()
                     .setQualitySelector(QualitySelector.from(quality, FallbackStrategy.lowerQualityOrHigherThan(Quality.SD)))
-                    .setTargetVideoEncodingBitRate(settings.num("videoBitrateMbps") * 1_000_000)
+                    .setTargetVideoEncodingBitRate(if (want) settings.num("videoBitrateMbps") * 1_000_000 else 1_000_000)
                     .build()
                 val vc = VideoCapture.Builder(recorder).setTargetRotation(rot).build()
 
@@ -437,12 +445,45 @@ class CameraService : LifecycleService() {
         }
     }
 
+    /**
+     * Secure mode: low quality while all is quiet, best quality from the moment motion is seen
+     * until a minute after it stops. Otherwise always low, except while the webcam feed is in use.
+     */
+    private fun wantHiRes(): Boolean {
+        val now = SystemClock.elapsedRealtime()
+        if (FrameHub.cleanWanted()) return true
+        if (now < manualRecordUntil) return true
+        if (settings.bool("secureMode") && lastMotionAt > 0 && now - lastMotionAt < 60_000) return true
+        return false
+    }
+
+    private fun checkProfile() {
+        if (paused || camera == null) return
+        val want = wantHiRes()
+        if (want == hiRes) return
+        val now = SystemClock.elapsedRealtime()
+        // Going up is urgent (someone is there); going down can wait so it doesn't flip back and forth.
+        if (!want && now - lastProfileSwitch < 30_000) return
+        if (want && now - lastProfileSwitch < 3_000) return
+        log(if (want) "Motion: switching to best quality" else "Quiet for a minute: back to low quality")
+        bindCamera()
+    }
+
     /** The picture froze: no frames for 15 seconds while the camera should be running. Restart it. */
     private fun checkFrozen() {
         if (paused || camera == null) return
         val now = SystemClock.elapsedRealtime()
         if (now - boundAt < 15_000 || now - maxOf(lastImageAt, boundAt) < 15_000) return
         watchdogRestarts++
+        if (settings.str("lens") != "front" && lastImageAt < boundAt) {
+            // The back camera gave nothing at all: don't leave the house unwatched, use the front one.
+            settings.set("lens", "front")
+            log("Back camera isn't giving a picture, switched to the front camera")
+            notifier.problem("⚠️ ${settings.str("cameraName")}: the back camera stopped giving a picture, so I switched to the front camera.")
+            boundAt = now
+            bindCamera()
+            return
+        }
         // Some phones freeze one camera when it streams and records at full quality together. Step down.
         if (lastImageAt < boundAt && degrade < 2) degrade++
         log("Camera stopped sending pictures, restarting it" + when (degrade) { 1 -> " with HD recording"; 2 -> " with live view only, recording off"; else -> "" })
@@ -456,6 +497,7 @@ class CameraService : LifecycleService() {
                 checkHeat()
                 checkZoomTimeout()
                 checkFrozen()
+                checkProfile()
                 evaluateRecording()
             } catch (e: Exception) {
                 Log.w(TAG, "tick", e)
@@ -739,6 +781,7 @@ class CameraService : LifecycleService() {
             put("cameraOn", camera != null)
             put("cameraName", settings.str("cameraName"))
             put("paused", paused)
+            put("hiRes", hiRes)
             put("secondsSinceFrame", if (lastImageAt == 0L) -1 else (SystemClock.elapsedRealtime() - lastImageAt) / 1000)
             put("cameraRestarts", watchdogRestarts)
             put("error", cameraError ?: JSONObject.NULL)
