@@ -117,6 +117,10 @@ class CameraService : LifecycleService() {
 
     private val motion = MotionDetector()
     @Volatile private var lastFrameAt = 0L
+    /** When the camera last handed over any picture at all, and when it was last (re)started. */
+    @Volatile private var lastImageAt = 0L
+    @Volatile private var boundAt = 0L
+    private var watchdogRestarts = 0
     @Volatile private var lastMotionCheck = 0L
     @Volatile var lastMotionAt = 0L
         private set
@@ -298,6 +302,14 @@ class CameraService : LifecycleService() {
                     p.bindToLifecycle(this, selector, analysis)
                 }
                 cameraError = null
+                boundAt = SystemClock.elapsedRealtime()
+                // If Android takes the camera away or it fails, start it again.
+                camera?.cameraInfo?.cameraState?.removeObservers(this)
+                camera?.cameraInfo?.cameraState?.observe(this) { cs ->
+                    val err = cs.error ?: return@observe
+                    log("Camera problem (code ${err.code}), restarting it")
+                    main.postDelayed({ if (!paused) bindCamera() }, 3000)
+                }
                 log("Camera on: ${if (front) "front" else "back"}")
             } catch (e: Exception) {
                 Log.e(TAG, "camera bind failed", e)
@@ -310,6 +322,7 @@ class CameraService : LifecycleService() {
     private fun analyze(image: ImageProxy) {
         try {
             val now = SystemClock.elapsedRealtime()
+            lastImageAt = now
             // Webcam use (Meet, OBS) wants smooth video, so speed up while someone watches the clean feed.
             // Save power: nobody watching means no JPEG work at all, only a few motion checks a second.
             val wantClean = FrameHub.cleanWanted()
@@ -418,11 +431,23 @@ class CameraService : LifecycleService() {
         }
     }
 
+    /** The picture froze: no frames for 15 seconds while the camera should be running. Restart it. */
+    private fun checkFrozen() {
+        if (paused || camera == null) return
+        val now = SystemClock.elapsedRealtime()
+        if (now - boundAt < 15_000 || now - maxOf(lastImageAt, boundAt) < 15_000) return
+        watchdogRestarts++
+        log("Camera stopped sending pictures, restarting it")
+        boundAt = now
+        bindCamera()
+    }
+
     private val tick = object : Runnable {
         override fun run() {
             try {
                 checkHeat()
                 checkZoomTimeout()
+                checkFrozen()
                 evaluateRecording()
             } catch (e: Exception) {
                 Log.w(TAG, "tick", e)
@@ -706,6 +731,8 @@ class CameraService : LifecycleService() {
             put("cameraOn", camera != null)
             put("cameraName", settings.str("cameraName"))
             put("paused", paused)
+            put("secondsSinceFrame", if (lastImageAt == 0L) -1 else (SystemClock.elapsedRealtime() - lastImageAt) / 1000)
+            put("cameraRestarts", watchdogRestarts)
             put("error", cameraError ?: JSONObject.NULL)
             put("lens", settings.str("lens"))
             put("orientation", settings.str("orientation"))
