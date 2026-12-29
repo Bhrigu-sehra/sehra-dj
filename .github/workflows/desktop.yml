@@ -30,7 +30,8 @@ jobs:
           - os: windows-latest
             name: windows
             args: "--bundles nsis,msi"
-          - os: macos-15
+          # Intel pool: the macos-15 (arm64) pool often has no free machine. The app is still universal.
+          - os: macos-15-intel
             name: mac
             args: "--target universal-apple-darwin --bundles app,dmg"
     runs-on: ${{ matrix.os }}
