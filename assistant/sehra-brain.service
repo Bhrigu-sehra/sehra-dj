@@ -1,0 +1,17 @@
+[Unit]
+Description=Sehra voice assistant brain
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/sehra-dj/assistant
+ExecStart=%h/sehra-dj/assistant/.venv/bin/python -m sehra_brain
+Restart=always
+RestartSec=5
+# Claude Code is installed in ~/.local/bin
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=default.target

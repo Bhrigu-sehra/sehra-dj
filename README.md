@@ -28,3 +28,7 @@ https://github.com/bhrigu-sehra/sehra-dj/releases/latest/download/apps.json
 | `SehraDJ/Player` | Playback engine (AVQueuePlayer, Now Playing info, remote commands, "Continue" state) |
 | `SehraDJ/Theme` | The theme colours |
 | `SehraDJ/Views` | All the screens |
+
+## Also in this repo
+
+- [`assistant/`](assistant/README.md): Sehra, the "Hey Sehra" voice assistant that runs on the home server.

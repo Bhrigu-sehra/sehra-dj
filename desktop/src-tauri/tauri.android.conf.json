@@ -1,0 +1,6 @@
+{
+  "identifier": "com.sehra.dj.android",
+  "bundle": {
+    "android": { "minSdkVersion": 26 }
+  }
+}

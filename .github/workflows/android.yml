@@ -1,0 +1,93 @@
+name: Build Android app
+
+# Builds the Android .apk from desktop/ (same code as the Windows and Mac app, with a phone layout
+# and native playback). Releases are tagged android-v1.0.N and never marked "latest",
+# so the iPhone's SideStore source isn't affected.
+
+on:
+  push:
+    branches: [main, "claude/**"]
+    paths: ["desktop/**", "!desktop/**/*.md", ".github/workflows/android.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  VERSION: 1.0.${{ github.run_number }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Install Rust for Android
+        run: |
+          rustup update stable --no-self-update
+          rustup default stable
+          rustup target add aarch64-linux-android armv7-linux-androideabi
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.gradle/caches
+            desktop/src-tauri/target
+          key: android-${{ hashFiles('desktop/src-tauri/Cargo.lock') }}
+          restore-keys: android-
+
+      - run: npm ci
+
+      - name: Create the Android project
+        run: |
+          export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          npx tauri android init --ci
+          npx tauri icon public/icon.png
+          python3 android/patch.py
+
+      - name: Build
+        run: |
+          export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          rm -rf src-tauri/gen/android/app/build/outputs
+          npx tauri android build --apk --target aarch64 --target armv7 --config "{\"version\":\"$VERSION\"}"
+          find src-tauri/gen/android/app/build/outputs -name "*.apk"
+          mkdir -p out
+          cp "$(find src-tauri/gen/android/app/build/outputs -name '*release*.apk' | head -1)" "out/SehraDJ-$VERSION-Android.apk"
+          "$ANDROID_HOME"/build-tools/*/apksigner verify --print-certs "out/SehraDJ-$VERSION-Android.apk" | head -3 || true
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SehraDJ-${{ env.VERSION }}-android
+          path: desktop/out/*.apk
+
+      - name: Publish release (not marked latest)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "android-v$VERSION" out/*.apk \
+            --repo "${{ github.repository }}" \
+            --target "$GITHUB_SHA" \
+            --title "Sehra DJ for Android $VERSION" \
+            --notes "Android build from ${GITHUB_REF_NAME} at ${GITHUB_SHA::7}. Download the .apk on the phone and open it. See desktop/INSTALL.md." \
+            --latest=false

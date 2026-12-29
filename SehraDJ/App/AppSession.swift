@@ -9,6 +9,10 @@ final class AppSession: ObservableObject {
     @Published private(set) var client: JellyfinClient?
     @Published private(set) var username: String = ""
     @Published private(set) var serverURL: String = ""
+    /// The owner's account (a Jellyfin administrator) sees everybody's song requests.
+    @Published private(set) var isAdmin = false
+    /// How many requests are still waiting (only counted for the owner).
+    @Published var waitingRequests = 0
 
     private let defaults = UserDefaults.standard
 
@@ -45,11 +49,24 @@ final class AppSession: ObservableObject {
         self.client = c
     }
 
+    /// Checks whether this account is the owner and, if so, how many requests are waiting.
+    func refreshRequests() async {
+        guard let c = client else { return }
+        isAdmin = (try? await c.isAdmin()) ?? false
+        if isAdmin, let list = try? await SongRequests.load(c, admin: true, myName: username) {
+            waitingRequests = list.filter { !$0.isAdded }.count
+        } else {
+            waitingRequests = 0
+        }
+    }
+
     func signOut() {
         let c = client
         Task { await c?.signOut() }
         Keychain.delete("token")
         defaults.removeObject(forKey: "userId")
         client = nil
+        isAdmin = false
+        waitingRequests = 0
     }
 }

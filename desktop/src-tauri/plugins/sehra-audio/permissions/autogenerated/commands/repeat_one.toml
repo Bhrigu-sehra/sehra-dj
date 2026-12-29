@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-repeat-one"
+description = "Enables the repeat_one command without any pre-configured scope."
+commands.allow = ["repeat_one"]
+
+[[permission]]
+identifier = "deny-repeat-one"
+description = "Denies the repeat_one command without any pre-configured scope."
+commands.deny = ["repeat_one"]

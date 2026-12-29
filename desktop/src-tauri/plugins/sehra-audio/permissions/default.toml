@@ -1,0 +1,14 @@
+[default]
+description = "Everything the player needs"
+permissions = [
+  "allow-register-listener",
+  "allow-remove-listener",
+  "allow-load",
+  "allow-upcoming",
+  "allow-play",
+  "allow-pause",
+  "allow-seek",
+  "allow-repeat-one",
+  "allow-volume",
+  "allow-stop",
+]

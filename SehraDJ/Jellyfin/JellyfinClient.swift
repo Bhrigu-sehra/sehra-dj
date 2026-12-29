@@ -151,6 +151,19 @@ final class JellyfinClient {
         return resp.items
     }
 
+    /// Every artist, including ones that only appear as featured artists. Used by search.
+    func allArtists() async throws -> [BaseItem] {
+        let q: [String: String] = [
+            "userId": try requireUser(),
+            "SortBy": "SortName",
+            "EnableImageTypes": "Primary",
+            "ImageTypeLimit": "1",
+            "EnableUserData": "false"
+        ]
+        let resp: ItemsResponse = try await get("Artists", q)
+        return resp.items
+    }
+
     func playlists() async throws -> [BaseItem] {
         try await items(["IncludeItemTypes": "Playlist", "SortBy": "SortName", "SortOrder": "Ascending"])
     }
@@ -266,6 +279,45 @@ final class JellyfinClient {
         if let http = resp as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
             throw JellyfinError.http(http.statusCode)
         }
+    }
+
+    // MARK: - Account
+
+    /// True when the signed-in user is a Jellyfin administrator (the owner).
+    func isAdmin() async throws -> Bool {
+        let uid = try requireUser()
+        let data = try await request("Users/\(uid)")
+        let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        return ((json?["Policy"] as? [String: Any])?["IsAdministrator"] as? Bool) ?? false
+    }
+
+    /// All users on the server (id and name). Only works for administrators.
+    func users() async throws -> [(id: String, name: String)] {
+        let data = try await request("Users")
+        let list = try JSONSerialization.jsonObject(with: data) as? [[String: Any]] ?? []
+        return list.compactMap { u -> (id: String, name: String)? in
+            guard let id = u["Id"] as? String else { return nil }
+            return (id, u["Name"] as? String ?? "Someone")
+        }
+    }
+
+    // MARK: - Small per-user storage on the server
+    // Jellyfin keeps "display preferences" for each user and app, with a free-form CustomPrefs list
+    // of text values. Song requests live there, so nothing new has to run on the NAS.
+    // An administrator can read and write any user's copy.
+
+    static let prefsClient = "sehradj"
+
+    func getPrefs(_ id: String, userId: String? = nil) async throws -> [String: Any] {
+        let uid = try userId ?? requireUser()
+        let data = try await request("DisplayPreferences/\(id)", query: ["userId": uid, "client": Self.prefsClient])
+        return (try JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+    }
+
+    func setPrefs(_ id: String, _ prefs: [String: Any], userId: String? = nil) async throws {
+        let uid = try userId ?? requireUser()
+        let body = try JSONSerialization.data(withJSONObject: prefs)
+        _ = try await request("DisplayPreferences/\(id)", method: "POST", query: ["userId": uid, "client": Self.prefsClient], body: body)
     }
 
     // MARK: - Media URLs

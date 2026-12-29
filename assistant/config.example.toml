@@ -1,0 +1,62 @@
+# Sehra settings. Copy to ~/.config/sehra/config.toml (install.sh does this for you).
+# Anything left out uses the default shown in sehra_brain/config.py.
+
+[server]
+port = 8765
+# Phones and tools must send this. install.sh fills in a random one.
+token = "CHANGE-ME"
+
+[wake]
+# "openwakeword" uses a small dedicated model: near instant and few false wakes.
+# Built-in phrases: hey_jarvis, alexa, hey_mycroft, hey_rhasspy (or a path to your own .onnx).
+# "whisper" listens for "Sehra" instead, slower and wakes up to the TV more often.
+engine = "openwakeword"
+openwakeword_model = "hey_jarvis"
+# openwakeword_threshold = 0.5   # raise to 0.6 or 0.7 if it still wakes by mistake
+whisper_model = "tiny"
+
+[stt]
+# tiny, base, small, medium. "small" is the best balance on an i3 for Hinglish.
+model = "small"
+language = "en,hi"   # English and Hindi. "en" only is a little faster
+threads = 4
+
+[tts]
+# Any Piper voice name, downloaded automatically: https://huggingface.co/rhasspy/piper-voices
+voice = "en_US-lessac-medium"
+speed = 1.0
+
+[claude]
+# haiku is fastest. "sonnet" is smarter and slower.
+model = "haiku"
+# A follow-up within this many minutes continues the same conversation.
+follow_up_minutes = 5
+# Let Claude run any shell command on the server. Powerful, and risky. Off by default.
+allow_shell = false
+
+[server_tools]
+# Docker containers Sehra may restart. Use the names from `docker ps`.
+restartable = ["jellyfin"]
+# If your user isn't in the docker group: "sudo -n docker" (and allow it in sudoers)
+docker_command = "docker"
+disks = ["/"]
+
+[tuya]
+devices_file = "~/.local/share/sehra/tuya/devices.json"
+
+[tuya.aliases]
+# Friendly names for each gang of a multi-switch board. "Device name:switch number".
+# "bedroom light" = "Bedroom Switch:1"
+# "bedroom fan" = "Bedroom Switch:2"
+# "phone charger" = "Charger Plug"
+
+[camera]
+# Sehra Cam on the phone. The key is in the camera dashboard under Settings > WhatsApp and automations.
+url = "http://192.168.29.XXX:8080"
+api_key = ""
+
+[jellyfin]
+# Music by voice on Sehra DJ (Mac and Windows). Create the key in Jellyfin: Dashboard > API Keys > +.
+url = "http://127.0.0.1:8097"
+api_key = ""
+# pause_on_wake = true   # pause the music while you talk to Sehra

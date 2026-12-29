@@ -1,0 +1,13 @@
+[package]
+name = "tauri-plugin-sehra-audio"
+version = "0.1.0"
+edition = "2021"
+links = "tauri-plugin-sehra-audio"
+description = "Native Android playback for Sehra DJ (ExoPlayer, background service, lock screen controls)"
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+tauri = { version = "2", features = [] }
+
+[build-dependencies]
+tauri-plugin = { version = "2", features = ["build"] }
