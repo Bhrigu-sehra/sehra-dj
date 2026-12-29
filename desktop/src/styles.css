@@ -172,7 +172,7 @@ kbd {
 .search-box.big { flex: none; height: 54px; width: 100%; max-width: 760px; margin: 0; font-size: 16px; padding: 0 20px; gap: 14px; border: 1px solid transparent; transition: border 0.15s, background 0.15s; }
 .search-box.big:focus-within { border-color: var(--accent); background: var(--card-strong); color: var(--text); }
 .search-box.big input::placeholder { color: var(--subtext); }
-.modal .search-box { max-width: none; margin: 0 20px 8px; }
+.modal .search-box { flex: none; max-width: none; margin: 0 20px 8px; }
 
 /* ---------- Home ---------- */
 
@@ -382,7 +382,8 @@ kbd {
 .menu-icon { width: 20px; display: grid; place-items: center; color: var(--subtext); flex: none; }
 .menu-sep { height: 1px; background: var(--line); margin: 4px 6px; }
 
-.modal-back { position: fixed; inset: 0; z-index: 60; background: rgba(0,0,0,0.45); display: grid; place-items: center; padding: 30px; animation: fade 0.15s; backdrop-filter: blur(4px); }
+/* The single row is capped at the window height. An auto row grows with a long list and pushes the modal off screen. */
+.modal-back { position: fixed; inset: 0; z-index: 60; background: rgba(0,0,0,0.45); display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; padding: 30px; animation: fade 0.15s; backdrop-filter: blur(4px); }
 @keyframes fade { from { opacity: 0; } }
 .modal { width: min(440px, 100%); max-height: min(640px, 100%); display: flex; flex-direction: column; background: var(--popover); border: 1px solid var(--line); border-radius: 20px; box-shadow: 0 30px 80px rgba(0,0,0,0.5); animation: pop 0.15s ease-out; }
 .modal.wide { width: min(620px, 100%); }
